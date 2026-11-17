@@ -30,25 +30,14 @@ export function ChatArea() {
   const lastScrollTop = useRef(0);
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
 
-  // Autoplay: speak a reply once it is finished, never while it streams -- a
-  // partial sentence would be synthesized and then cut off by the next chunk.
-  // autoSpokenId fences the message so re-renders cannot repeat it.
   const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
   const voiceAutoplay = useAppStore((s) => s.settings.voiceAutoplay);
-  // Probe the backend as soon as voice output is switched on. Without this the
-  // first reply could never autoplay: `available` is only set by ensureHealth,
-  // which until now ran solely from the per-message read-aloud button -- and
-  // that button does not exist until a reply is already on screen.
+
   useEffect(() => {
     if (!voiceOutputEnabled) return;
     useTtsStore.getState().ensureHealth();
   }, [voiceOutputEnabled]);
 
-  // Speak on the falling edge of a stream -- the moment a reply finishes -- and
-  // never merely because a finished reply happens to be on screen. Opening the
-  // app or switching conversations would otherwise read stale history aloud,
-  // and browsers block that anyway: playback with no preceding user gesture is
-  // rejected outright, so the failure would be silent in both senses.
   const streamingConversationRef = useRef<string | null>(null);
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -67,8 +56,6 @@ export function ChatArea() {
 
     if (!last || last.role !== 'assistant' || activeId === null) return;
 
-    // Model loading may still be in flight when a fast reply completes. Wait
-    // for the probe, then confirm that this is still the active finished reply.
     const completedConversationId = activeId;
     const completedMessageId = last.id;
     void tts.ensureHealth().then(() => {
@@ -88,7 +75,6 @@ export function ChatArea() {
   }, [activeId, messages, streamState.isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
   const currentStreamContent = isCurrentChatStreaming ? streamState.content : '';
 
-  // Check if any data sources are connected
   const [hasConnectedSources, setHasConnectedSources] = useState<boolean | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
@@ -99,8 +85,6 @@ export function ChatArea() {
   }, []);
 
   useEffect(() => {
-    // Sending a message always pins the view to the bottom, even if the
-    // user had scrolled up to read earlier messages.
     if (isCurrentChatStreaming && !wasStreaming.current) {
       shouldAutoScroll.current = true;
     }
@@ -117,20 +101,13 @@ export function ChatArea() {
     const scrolledUp = scrollTop < lastScrollTop.current;
     lastScrollTop.current = scrollTop;
     if (scrolledUp && distance >= 1) {
-      // Any upward scroll away from the bottom stops autoscroll immediately,
-      // so streaming content never fights the user (no jitter). Sub-1px
-      // upward movement (elastic bounce settling at the bottom) is ignored.
       shouldAutoScroll.current = false;
     } else if (!scrolledUp) {
-      // Re-engage when scrolled back to the bottom. < 2 rather than < 1:
-      // at fractional zoom levels the at-bottom residual can reach 1px,
-      // which would otherwise leave autoscroll permanently disengaged.
       shouldAutoScroll.current = distance < 2;
     }
   };
 
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
-
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
   return (
@@ -145,6 +122,24 @@ export function ChatArea() {
         >
           <PanelIcon size={16} />
         </button>
+      </div>
+
+      {/* Always-visible Iron Man nebula */}
+      <div className="shrink-0 flex flex-col items-center pt-2 pb-1">
+        <SciFiOrb
+          isThinking={isCurrentChatStreaming}
+          size="panel"
+        />
+        {isEmpty && (
+          <>
+            <h2 className="text-xl font-semibold mt-1 mb-1" style={{ color: 'var(--color-text)' }}>
+              {getGreeting()}
+            </h2>
+            <p className="text-sm text-center max-w-sm mb-3" style={{ color: 'var(--color-text-secondary)' }}>
+              Ask anything. Your AI runs locally — private, fast, and always available.
+            </p>
+          </>
+        )}
       </div>
 
       {/* Data sources banner */}
@@ -176,23 +171,15 @@ export function ChatArea() {
           </button>
         </div>
       )}
+
+      {/* Scrollable message thread underneath the orb */}
       <div
         ref={listRef}
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto"
       >
         {isEmpty ? (
-          <div className="flex flex-col items-center justify-center h-full px-4">
-            {/* Iron Man style particle nebula */}
-            <SciFiOrb isThinking={false} size="panel" className="mb-2" />
-            <h2 className="text-xl font-semibold mb-2" style={{ color: 'var(--color-text)' }}>
-              {getGreeting()}
-            </h2>
-            <p className="text-sm text-center max-w-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-              Ask anything. Your AI runs locally — private, fast, and always available.
-            </p>
-
-            {/* Quick action hints */}
+          <div className="flex flex-col items-center justify-center px-4 py-4">
             <div className="flex gap-3">
               <button
                 onClick={() => navigate('/data-sources')}
@@ -225,7 +212,7 @@ export function ChatArea() {
             </div>
           </div>
         ) : (
-          <div className="max-w-[var(--chat-max-width)] mx-auto px-4 py-6">
+          <div className="max-w-[var(--chat-max-width)] mx-auto px-4 py-4">
             {messages.map((msg, i) => {
               const isLastAssistant =
                 i === messages.length - 1 && msg.role === 'assistant';
@@ -239,13 +226,10 @@ export function ChatArea() {
             })}
             {(() => {
               if (!isCurrentChatStreaming || streamState.content !== '') return null;
-              // For research messages the ResearchTimeline handles its own
-              // pre-content loading state — suppress the generic dots.
               const last = messages[messages.length - 1];
               if (last?.role === 'assistant' && last.isResearch) return null;
               return (
-                <div className="flex flex-col items-center justify-center mb-6 gap-3">
-                  <SciFiOrb isThinking size="avatar" />
+                <div className="flex justify-start mb-4">
                   <StreamingDots phase={streamState.phase} />
                 </div>
               );
@@ -253,6 +237,7 @@ export function ChatArea() {
           </div>
         )}
       </div>
+
       <InputArea />
     </div>
   );

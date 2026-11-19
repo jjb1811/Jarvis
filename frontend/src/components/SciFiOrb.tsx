@@ -13,12 +13,14 @@ interface SciFiOrbProps {
  * Pulses and speeds up when the assistant is thinking / streaming.
  */
 export function SciFiOrb({ isThinking = false, size = 'panel', className }: SciFiOrbProps) {
+  const px = size === 'hero' ? 380 : size === 'avatar' ? 96 : 220;
+
   return (
     <div
       className={className}
       style={{
-        width: size === 'hero' ? 320 : size === 'avatar' ? 96 : 220,
-        height: size === 'hero' ? 320 : size === 'avatar' ? 96 : 220,
+        width: px,
+        height: px,
         margin: '0 auto',
       }}
     >
@@ -28,8 +30,8 @@ export function SciFiOrb({ isThinking = false, size = 'panel', className }: SciF
         palette="cyan"
         quality="auto"
         breathing
-        breathingIntensity={isThinking ? 1.4 : 0.9}
-        interactive={false}
+        breathingIntensity={isThinking ? 1.5 : 1.0}
+        interactive={size === 'hero'}
       />
     </div>
   );

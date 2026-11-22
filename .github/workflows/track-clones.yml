@@ -1,14 +1,12 @@
-# Disabled on this fork — the original workflow needs a TRAFFIC_TOKEN secret
-# that only the upstream OpenJarvis repo has. Keeping the file empty/disabled
-# stops the daily failure emails.
+# Disabled on this personal fork.
 name: Track Git Clones
 
 on:
   workflow_dispatch:
 
 jobs:
-  track-clones:
+  skipped:
     runs-on: ubuntu-latest
     steps:
       - name: Skipped on fork
-        run: echo "Clone tracking is disabled on this fork."
+        run: echo "Clone tracking is disabled on this personal fork."

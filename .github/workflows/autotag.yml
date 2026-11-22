@@ -1,13 +1,12 @@
-# Disabled on this personal fork to stop failure notification emails.
-# Upstream OpenJarvis uses this to create version tags for releases.
+# Disabled on this personal fork.
 name: Auto-tag on main push
 
 on:
   workflow_dispatch:
 
 jobs:
-  tag:
+  skipped:
     runs-on: ubuntu-latest
     steps:
       - name: Skipped on fork
-        run: echo "Auto-tag is disabled on this fork."
+        run: echo "Auto-tag is disabled on this personal fork."

@@ -8,5 +8,5 @@ jobs:
   skipped:
     runs-on: ubuntu-latest
     steps:
-      tip - name: Skipped on fork
+      - name: Skipped on fork
         run: echo "CI is disabled on this personal fork."

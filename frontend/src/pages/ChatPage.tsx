@@ -68,7 +68,7 @@ function HudPanel({
   );
 }
 
-function Ring({ size, delay, reverse, active }: { size: number; delay: string; reverse?: boolean; active?: boolean }) {
+function Ring({ size, delay, reverse }: { size: number; delay: string; reverse?: boolean }) {
   return (
     <div
       className="absolute rounded-full pointer-events-none"
@@ -77,8 +77,7 @@ function Ring({ size, delay, reverse, active }: { size: number; delay: string; r
         height: size,
         border: '1px solid rgba(251,191,36,0.22)',
         boxShadow: '0 0 12px rgba(245,158,11,0.1), inset 0 0 12px rgba(245,158,11,0.06)',
-        animation: `${reverse ? 'spin-reverse' : 'spin'} ${active ? delay.replace('s', '') ? delay : delay : delay} linear infinite`,
-        animationDuration: active ? undefined : undefined,
+        animation: `${reverse ? 'spin-reverse' : 'spin'} ${delay} linear infinite`,
       }}
     >
       <span
@@ -124,32 +123,8 @@ export function ChatPage() {
           'radial-gradient(ellipse at 50% 40%, #1a0f05 0%, #0a0604 55%, #030201 100%)',
       }}
     >
-      <div
-        className="shrink-0 flex items-center justify-center py-2 relative"
-        style={{
-          borderBottom: '1px solid rgba(245,158,11,0.18)',
-          background: 'linear-gradient(180deg, rgba(40,24,8,0.55), transparent)',
-        }}
-      >
-        <div
-          className="text-sm md:text-base font-semibold tracking-[0.55em]"
-          style={{
-            color: '#fde68a',
-            textShadow: '0 0 20px rgba(245,158,11,0.55)',
-            fontFamily: 'var(--font-display)',
-          }}
-        >
-          J.A.R.V.I.S
-        </div>
-        <div
-          className="absolute right-4 text-[10px] tracking-widest uppercase"
-          style={{ color: 'rgba(253,230,138,0.55)', fontFamily: 'var(--font-hud)' }}
-        >
-          {statusLabel}
-        </div>
-      </div>
-
       <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* LEFT */}
         <aside
           className="hidden md:flex flex-col w-[220px] lg:w-[250px] shrink-0 p-3 overflow-y-auto"
           style={{ borderRight: '1px solid rgba(245,158,11,0.12)' }}
@@ -225,51 +200,75 @@ export function ChatPage() {
           </HudPanel>
         </aside>
 
-        <div className="flex-1 min-w-0 flex flex-col items-center justify-center relative">
-          <div
-            className="absolute pointer-events-none"
-            style={{
-              width: 520,
-              height: 520,
-              borderRadius: '50%',
-              background:
-                'radial-gradient(circle, rgba(245,158,11,0.16) 0%, rgba(120,53,15,0.06) 40%, transparent 70%)',
-            }}
-          />
-
-          <div className="relative flex items-center justify-center" style={{ width: 440, height: 440 }}>
-            <style>{`
-              @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-              @keyframes spin-reverse { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
-            `}</style>
-            <Ring size={420} delay={isActive ? '16s' : '28s'} active={isActive} />
-            <Ring size={360} delay={isActive ? '10s' : '18s'} reverse active={isActive} />
-            <Ring size={300} delay={isActive ? '7s' : '12s'} active={isActive} />
-
+        {/* CENTER — title + orb share the same center axis */}
+        <div className="flex-1 min-w-0 flex flex-col items-center relative">
+          {/* Title centered above orb */}
+          <div className="shrink-0 w-full flex flex-col items-center pt-4 pb-1 relative">
             <div
-              className="absolute rounded-full pointer-events-none"
+              className="text-sm md:text-base font-semibold tracking-[0.55em]"
               style={{
-                width: 440,
-                height: 440,
-                border: '1px dashed rgba(251,191,36,0.14)',
+                color: '#fde68a',
+                textShadow: '0 0 20px rgba(245,158,11,0.55)',
+                fontFamily: 'var(--font-display)',
+              }}
+            >
+              J.A.R.V.I.S
+            </div>
+            <div
+              className="text-[10px] tracking-widest uppercase mt-1"
+              style={{ color: 'rgba(253,230,138,0.5)', fontFamily: 'var(--font-hud)' }}
+            >
+              {statusLabel}
+            </div>
+          </div>
+
+          <div className="flex-1 w-full flex flex-col items-center justify-center relative">
+            <div
+              className="absolute pointer-events-none"
+              style={{
+                width: 520,
+                height: 520,
+                borderRadius: '50%',
+                background:
+                  'radial-gradient(circle, rgba(245,158,11,0.16) 0%, rgba(120,53,15,0.06) 40%, transparent 70%)',
               }}
             />
 
-            <SciFiOrb isThinking={isThinking} isSpeaking={isSpeaking} size="hero" />
-          </div>
+            <div className="relative flex items-center justify-center" style={{ width: 440, height: 440 }}>
+              <style>{`
+                @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+                @keyframes spin-reverse { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+              `}</style>
+              <Ring size={420} delay={isActive ? '16s' : '28s'} />
+              <Ring size={360} delay={isActive ? '10s' : '18s'} reverse />
+              <Ring size={300} delay={isActive ? '7s' : '12s'} />
 
-          <div
-            className="mt-1 text-[11px] tracking-[0.35em] uppercase"
-            style={{
-              color: isActive ? '#fbbf24' : 'rgba(253,230,138,0.65)',
-              textShadow: isActive ? '0 0 12px rgba(245,158,11,0.5)' : 'none',
-              fontFamily: 'var(--font-hud)',
-            }}
-          >
-            {coreLabel}
+              <div
+                className="absolute rounded-full pointer-events-none"
+                style={{
+                  width: 440,
+                  height: 440,
+                  border: '1px dashed rgba(251,191,36,0.14)',
+                }}
+              />
+
+              <SciFiOrb isThinking={isThinking} isSpeaking={isSpeaking} size="hero" />
+            </div>
+
+            <div
+              className="mt-1 text-[11px] tracking-[0.35em] uppercase"
+              style={{
+                color: isActive ? '#fbbf24' : 'rgba(253,230,138,0.65)',
+                textShadow: isActive ? '0 0 12px rgba(245,158,11,0.5)' : 'none',
+                fontFamily: 'var(--font-hud)',
+              }}
+            >
+              {coreLabel}
+            </div>
           </div>
         </div>
 
+        {/* RIGHT — chat */}
         <div
           className="w-full sm:w-[360px] md:w-[400px] lg:w-[430px] shrink-0 flex flex-col min-h-0"
           style={{

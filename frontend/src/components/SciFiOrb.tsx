@@ -1,4 +1,4 @@
-import { JarvisOrb } from 'jarvis-ai-web-animation';
+import { useEffect, useRef } from 'react';
 
 interface SciFiOrbProps {
   isThinking?: boolean;
@@ -7,10 +7,7 @@ interface SciFiOrbProps {
   className?: string;
 }
 
-/**
- * Golden holographic particle sphere (Iron Man / sci-fi core).
- * Rotates continuously; pulses harder while thinking or speaking.
- */
+/** Dense golden holographic particle sphere — Iron Man style. */
 export function SciFiOrb({
   isThinking = false,
   isSpeaking = false,
@@ -18,7 +15,233 @@ export function SciFiOrb({
   className,
 }: SciFiOrbProps) {
   const active = isThinking || isSpeaking;
-  const px = size === 'hero' ? 360 : size === 'avatar' ? 96 : 220;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  const px = size === 'hero' ? 380 : size === 'avatar' ? 100 : 220;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = px;
+    const h = px;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cx = w / 2;
+    const cy = h / 2;
+    const radius = w * 0.36;
+
+    type Particle = {
+      theta: number;
+      phi: number;
+      r: number;
+      speed: number;
+      size: number;
+      brightness: number;
+      trail: number;
+    };
+
+    const N = size === 'hero' ? 1400 : 700;
+    const particles: Particle[] = [];
+    for (let i = 0; i < N; i++) {
+      // Fibonacci-ish sphere distribution with some thickness
+      const y = 1 - (i / (N - 1)) * 2;
+      const rind = Math.sqrt(1 - y * y);
+      const theta = i * 2.399963229728653; // golden angle
+      const shell = 0.72 + Math.random() * 0.28;
+      particles.push({
+        theta,
+        phi: Math.acos(y),
+        r: radius * shell,
+        speed: 0.003 + Math.random() * 0.01,
+        size: 0.6 + Math.random() * 1.8,
+        brightness: 0.35 + Math.random() * 0.65,
+        trail: Math.random(),
+      });
+      // store x bias via theta offset for variety
+      particles[i].theta = theta + Math.random() * 0.4;
+      void rind;
+    }
+
+    // Inner swirling core particles
+    const coreN = size === 'hero' ? 220 : 100;
+    const core: Particle[] = [];
+    for (let i = 0; i < coreN; i++) {
+      core.push({
+        theta: Math.random() * Math.PI * 2,
+        phi: Math.random() * Math.PI,
+        r: radius * (0.08 + Math.random() * 0.28),
+        speed: 0.02 + Math.random() * 0.04,
+        size: 0.8 + Math.random() * 2.2,
+        brightness: 0.7 + Math.random() * 0.3,
+        trail: Math.random(),
+      });
+    }
+
+    let rotY = 0;
+    let rotX = 0.35;
+    let pulse = 0;
+    let frame = 0;
+    let raf = 0;
+
+    const project = (x: number, y: number, z: number) => {
+      // rotate around Y then X
+      const cosY = Math.cos(rotY);
+      const sinY = Math.sin(rotY);
+      const cosX = Math.cos(rotX);
+      const sinX = Math.sin(rotX);
+
+      let x1 = x * cosY - z * sinY;
+      let z1 = x * sinY + z * cosY;
+      let y1 = y * cosX - z1 * sinX;
+      z1 = y * sinX + z1 * cosX;
+
+      const scale = 1.15 + z1 / (radius * 3.2);
+      return {
+        x: cx + x1 * scale,
+        y: cy + y1 * scale,
+        z: z1,
+        scale,
+      };
+    };
+
+    const drawParticle = (
+      p: Particle,
+      intensity: number,
+      baseAlpha: number,
+    ) => {
+      const sinPhi = Math.sin(p.phi);
+      const x = p.r * sinPhi * Math.cos(p.theta);
+      const y = p.r * Math.cos(p.phi);
+      const z = p.r * sinPhi * Math.sin(p.theta);
+      const pt = project(x, y, z);
+
+      // depth cue
+      const depth = (pt.z + radius) / (radius * 2);
+      const alpha = baseAlpha * p.brightness * (0.25 + depth * 0.75) * intensity;
+      if (alpha < 0.02) return;
+
+      const s = p.size * pt.scale * (0.7 + depth * 0.6);
+      const g = ctx!.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, s * 2.2);
+      g.addColorStop(0, `rgba(255, 245, 200, ${Math.min(1, alpha)})`);
+      g.addColorStop(0.35, `rgba(251, 191, 36, ${alpha * 0.85})`);
+      g.addColorStop(1, `rgba(180, 83, 9, 0)`);
+      ctx!.fillStyle = g;
+      ctx!.beginPath();
+      ctx!.arc(pt.x, pt.y, s * 2.2, 0, Math.PI * 2);
+      ctx!.fill();
+    };
+
+    const tick = () => {
+      frame += 1;
+      const isOn = activeRef.current;
+      const speedMul = isOn ? 2.4 : 1;
+      const pulseTarget = isOn ? 1 : 0;
+      pulse += (pulseTarget - pulse) * 0.06;
+
+      rotY += 0.0045 * speedMul;
+      rotX = 0.32 + Math.sin(frame * 0.008) * 0.04;
+
+      const breath = 1 + Math.sin(frame * (isOn ? 0.12 : 0.05)) * (0.03 + pulse * 0.05);
+      const intensity = 0.75 + pulse * 0.55;
+
+      ctx!.clearRect(0, 0, w, h);
+
+      // Outer soft glow
+      const glowR = radius * 1.55 * breath;
+      const glow = ctx!.createRadialGradient(cx, cy, radius * 0.2, cx, cy, glowR);
+      glow.addColorStop(0, `rgba(251, 191, 36, ${0.12 + pulse * 0.18})`);
+      glow.addColorStop(0.45, `rgba(180, 83, 9, ${0.06 + pulse * 0.08})`);
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx!.fillStyle = glow;
+      ctx!.beginPath();
+      ctx!.arc(cx, cy, glowR, 0, Math.PI * 2);
+      ctx!.fill();
+
+      // Move + draw shell particles (back to front roughly by updating then sorting batch)
+      for (const p of particles) {
+        p.theta += p.speed * speedMul * (0.6 + p.trail);
+        p.phi += Math.sin(p.theta * 1.7 + frame * 0.01) * 0.0015 * speedMul;
+      }
+
+      // Sort by depth for nicer occlusion
+      const drawn = particles.map((p) => {
+        const sinPhi = Math.sin(p.phi);
+        const x = p.r * sinPhi * Math.cos(p.theta) * breath;
+        const y = p.r * Math.cos(p.phi) * breath;
+        const z = p.r * sinPhi * Math.sin(p.theta) * breath;
+        const pt = project(x, y, z);
+        return { p, pt, x, y, z };
+      });
+      drawn.sort((a, b) => a.pt.z - b.pt.z);
+
+      for (const { p, pt } of drawn) {
+        const depth = (pt.z + radius) / (radius * 2);
+        const alpha = (0.35 + pulse * 0.4) * p.brightness * (0.2 + depth * 0.8) * intensity;
+        if (alpha < 0.03) continue;
+        const s = p.size * pt.scale * (0.65 + depth * 0.7);
+        const g = ctx!.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, s * 2.4);
+        g.addColorStop(0, `rgba(255, 250, 220, ${Math.min(1, alpha)})`);
+        g.addColorStop(0.4, `rgba(251, 191, 36, ${alpha * 0.8})`);
+        g.addColorStop(1, 'rgba(120, 53, 15, 0)');
+        ctx!.fillStyle = g;
+        ctx!.beginPath();
+        ctx!.arc(pt.x, pt.y, s * 2.2, 0, Math.PI * 2);
+        ctx!.fill();
+      }
+
+      // Core swirl
+      for (const p of core) {
+        p.theta += p.speed * speedMul;
+        p.phi += 0.01 * speedMul;
+        drawParticle(
+          { ...p, r: p.r * breath },
+          intensity * 1.3,
+          0.7 + pulse * 0.3,
+        );
+      }
+
+      // Bright center flare
+      const coreGlow = ctx!.createRadialGradient(cx, cy, 0, cx, cy, radius * 0.28 * breath);
+      coreGlow.addColorStop(0, `rgba(255, 252, 235, ${0.85 + pulse * 0.15})`);
+      coreGlow.addColorStop(0.35, `rgba(251, 191, 36, ${0.45 + pulse * 0.25})`);
+      coreGlow.addColorStop(1, 'rgba(180, 83, 9, 0)');
+      ctx!.fillStyle = coreGlow;
+      ctx!.beginPath();
+      ctx!.arc(cx, cy, radius * 0.28 * breath, 0, Math.PI * 2);
+      ctx!.fill();
+
+      // Thin orbital rings
+      ctx!.save();
+      ctx!.translate(cx, cy);
+      ctx!.strokeStyle = `rgba(251, 191, 36, ${0.18 + pulse * 0.15})`;
+      ctx!.lineWidth = 1;
+      for (let i = 0; i < 3; i++) {
+        ctx!.save();
+        ctx!.rotate(rotY * (0.4 + i * 0.2) + i);
+        ctx!.scale(1, 0.32 + i * 0.08);
+        ctx!.beginPath();
+        ctx!.arc(0, 0, radius * (0.95 + i * 0.12) * breath, 0, Math.PI * 2);
+        ctx!.stroke();
+        ctx!.restore();
+      }
+      ctx!.restore();
+
+      raf = requestAnimationFrame(tick);
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [px, size]);
 
   return (
     <div
@@ -31,161 +254,14 @@ export function SciFiOrb({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        perspective: '1000px',
       }}
     >
-      <style>{`
-        @keyframes gold-sphere-spin {
-          0%   { transform: rotateY(0deg) rotateX(8deg); }
-          100% { transform: rotateY(360deg) rotateX(8deg); }
-        }
-        @keyframes gold-pulse {
-          0%, 100% { transform: scale(1);    filter: brightness(1); }
-          50%      { transform: scale(1.06); filter: brightness(1.35); }
-        }
-        @keyframes gold-halo {
-          0%, 100% { opacity: 0.5; transform: scale(0.95); }
-          50%      { opacity: 0.95; transform: scale(1.1); }
-        }
-        @keyframes gold-ring {
-          from { transform: rotateX(72deg) rotateZ(0deg); }
-          to   { transform: rotateX(72deg) rotateZ(360deg); }
-        }
-        @keyframes gold-ring-rev {
-          from { transform: rotateX(72deg) rotateZ(360deg); }
-          to   { transform: rotateX(72deg) rotateZ(0deg); }
-        }
-        @keyframes gold-particle-drift {
-          0%   { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
-        }
-      `}</style>
-
-      {/* Outer ember halo */}
-      <div
-        aria-hidden
+      <canvas
+        ref={canvasRef}
         style={{
-          position: 'absolute',
-          inset: '-22%',
+          width: px,
+          height: px,
           borderRadius: '50%',
-          background: active
-            ? 'radial-gradient(circle, rgba(251,191,36,0.4) 0%, rgba(245,158,11,0.15) 38%, transparent 68%)'
-            : 'radial-gradient(circle, rgba(245,158,11,0.22) 0%, rgba(180,83,9,0.08) 40%, transparent 68%)',
-          animation: `gold-halo ${active ? '1.2s' : '3s'} ease-in-out infinite`,
-          pointerEvents: 'none',
-        }}
-      />
-
-      {/* Sparse particle shell */}
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute',
-          inset: '-6%',
-          borderRadius: '50%',
-          backgroundImage:
-            'radial-gradient(1.5px 1.5px at 20% 30%, rgba(253,224,71,0.9), transparent),' +
-            'radial-gradient(1px 1px at 70% 20%, rgba(251,191,36,0.8), transparent),' +
-            'radial-gradient(1.5px 1.5px at 40% 75%, rgba(252,211,77,0.7), transparent),' +
-            'radial-gradient(1px 1px at 85% 60%, rgba(245,158,11,0.9), transparent),' +
-            'radial-gradient(1.5px 1.5px at 15% 65%, rgba(253,224,71,0.6), transparent),' +
-            'radial-gradient(1px 1px at 55% 15%, rgba(251,191,36,0.75), transparent),' +
-            'radial-gradient(1px 1px at 30% 50%, rgba(252,211,77,0.5), transparent),' +
-            'radial-gradient(1.5px 1.5px at 75% 80%, rgba(245,158,11,0.7), transparent)',
-          animation: `gold-particle-drift ${active ? '12s' : '28s'} linear infinite`,
-          pointerEvents: 'none',
-          opacity: active ? 1 : 0.75,
-        }}
-      />
-
-      {/* Equatorial holographic rings */}
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute',
-          width: '112%',
-          height: '112%',
-          borderRadius: '50%',
-          border: '1px solid rgba(251,191,36,0.45)',
-          boxShadow: '0 0 14px rgba(245,158,11,0.35)',
-          animation: `gold-ring ${active ? '7s' : '16s'} linear infinite`,
-          pointerEvents: 'none',
-        }}
-      />
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute',
-          width: '102%',
-          height: '102%',
-          borderRadius: '50%',
-          border: '1px solid rgba(252,211,77,0.3)',
-          animation: `gold-ring-rev ${active ? '10s' : '22s'} linear infinite`,
-          pointerEvents: 'none',
-        }}
-      />
-
-      {/* Rotating core sphere */}
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          borderRadius: '50%',
-          animation: [
-            `gold-sphere-spin ${active ? '8s' : '16s'} linear infinite`,
-            active ? 'gold-pulse 1.25s ease-in-out infinite' : 'gold-pulse 3.2s ease-in-out infinite',
-          ].join(', '),
-          transformStyle: 'preserve-3d',
-        }}
-      >
-        <div
-          style={{
-            width: '100%',
-            height: '100%',
-            borderRadius: '50%',
-            overflow: 'hidden',
-            boxShadow: active
-              ? '0 0 50px rgba(251,191,36,0.65), 0 0 90px rgba(245,158,11,0.35), inset 0 0 40px rgba(253,224,71,0.25)'
-              : '0 0 30px rgba(245,158,11,0.4), inset 0 0 28px rgba(180,83,9,0.35)',
-            background:
-              'radial-gradient(circle at 32% 28%, rgba(254,243,199,0.35), transparent 42%), radial-gradient(circle at 50% 50%, #b45309 0%, #78350f 50%, #1c0a00 100%)',
-          }}
-        >
-          {/* Force warm tint over the particle engine */}
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              filter: 'sepia(1) saturate(2.2) hue-rotate(-10deg) brightness(1.15)',
-            }}
-          >
-            <JarvisOrb
-              size={size}
-              state={active ? 'thinking' : 'idle'}
-              palette="cyan"
-              quality="auto"
-              breathing
-              breathingIntensity={active ? 1.7 : 1.0}
-              interactive={false}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Bright center flare */}
-      <div
-        aria-hidden
-        style={{
-          position: 'absolute',
-          width: '18%',
-          height: '18%',
-          borderRadius: '50%',
-          background:
-            'radial-gradient(circle, rgba(255,251,235,0.95) 0%, rgba(251,191,36,0.6) 40%, transparent 70%)',
-          boxShadow: active
-            ? '0 0 30px rgba(253,224,71,0.9)'
-            : '0 0 16px rgba(251,191,36,0.6)',
-          pointerEvents: 'none',
         }}
       />
     </div>

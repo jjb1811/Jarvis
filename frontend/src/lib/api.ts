@@ -6,7 +6,7 @@ declare global {
   }
 }
 
-export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+export const isTauri = () => typeof window !== 'undefined' && !!windowwindow.__TAURI_INTERNALS__;
 
 export type CloudKeyStatus = Record<string, boolean>;
 
@@ -17,6 +17,16 @@ export interface ManagedAgent {
   description?: string;
   enabled?: boolean;
   [key: string]: unknown;
+}
+
+/** Pending agent approval shown in the ApprovalBell dropdown */
+export interface PendingApproval {
+  id: string;
+  action_type: string;
+  description: string;
+  tier: string;
+  created_at: string;
+  payload?: Record<string, unknown>;
 }
 
 let _tauriApiBase: string | null = null;
@@ -274,6 +284,35 @@ export async function saveUserProfile(content: string): Promise<UserProfile> {
   });
   if (!res.ok) throw new Error('Failed to save profile');
   return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Agent approvals (ApprovalBell)
+// ---------------------------------------------------------------------------
+
+export async function fetchPendingApprovals(): Promise<PendingApproval[]> {
+  try {
+    const res = await apiFetch('/v1/approvals/pending');
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : data.approvals ?? data.items ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function approveAction(actionId: string): Promise<void> {
+  const res = await apiFetch(`/v1/approvals/${encodeURIComponent(actionId)}/approve`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw new Error(`Failed to approve action: ${res.status}`);
+}
+
+export async function denyAction(actionId: string): Promise<void> {
+  const res = await apiFetch(`/v1/approvals/${encodeURIComponent(actionId)}/deny`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw new Error(`Failed to deny action: ${res.status}`);
 }
 
 // Stubs for desktop setup (browser mode)

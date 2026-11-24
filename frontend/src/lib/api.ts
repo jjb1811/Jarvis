@@ -10,10 +10,23 @@ export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_I
 
 export type CloudKeyStatus = Record<string, boolean>;
 
-/** Minimal agent shape used by the store / agents UI */
+/** Agent shape used by store, SystemPulse, Agents page */
 export interface ManagedAgent {
   id: string;
   name: string;
+  agent_type?: string;
+  config?: Record<string, unknown>;
+  status: 'idle' | 'running' | 'paused' | 'error' | 'archived' | 'needs_attention' | 'budget_exceeded' | 'stalled' | string;
+  summary_memory?: string;
+  created_at?: number;
+  updated_at?: number;
+  total_runs?: number;
+  total_cost?: number;
+  total_tokens?: number;
+  last_run_at?: number | null;
+  budget?: number;
+  learning_enabled?: boolean;
+  current_activity?: string;
   description?: string;
   enabled?: boolean;
   [key: string]: unknown;
@@ -284,6 +297,60 @@ export async function saveUserProfile(content: string): Promise<UserProfile> {
   });
   if (!res.ok) throw new Error('Failed to save profile');
   return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Managed agents (SystemPulse, Agents page)
+// ---------------------------------------------------------------------------
+
+export async function fetchManagedAgents(): Promise<ManagedAgent[]> {
+  try {
+    const res = await apiFetch('/v1/managed-agents');
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.agents || data || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchManagedAgent(agentId: string): Promise<ManagedAgent> {
+  const res = await apiFetch(`/v1/managed-agents/${agentId}`);
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return res.json();
+}
+
+export async function createManagedAgent(body: {
+  name: string;
+  agent_type?: string;
+  template_id?: string;
+  config?: Record<string, unknown>;
+}): Promise<ManagedAgent> {
+  const res = await apiFetch('/v1/managed-agents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return res.json();
+}
+
+export async function updateManagedAgent(
+  agentId: string,
+  body: Partial<{ name: string; agent_type: string; config: Record<string, unknown> }>,
+): Promise<ManagedAgent> {
+  const res = await apiFetch(`/v1/managed-agents/${agentId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  return res.json();
+}
+
+export async function deleteManagedAgent(agentId: string): Promise<void> {
+  const res = await apiFetch(`/v1/managed-agents/${agentId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Failed: ${res.status}`);
 }
 
 // ---------------------------------------------------------------------------

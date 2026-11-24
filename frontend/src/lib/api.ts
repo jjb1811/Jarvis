@@ -935,7 +935,7 @@ export async function getInferenceSource(): Promise<InferenceSource> {
 export async function setInferenceSource(
   src: InferenceSource,
   opts?: { pending?: boolean },
-): Promise<void ent> {
+): Promise<void> {
   const res = await apiFetch('/v1/inference-source', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

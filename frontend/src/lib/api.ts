@@ -6,7 +6,7 @@ declare global {
   }
 }
 
-export const isTauri = () => typeof window !== 'undefined' && !!windowwindow.__TAURI_INTERNALS__;
+export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
 export type CloudKeyStatus = Record<string, boolean>;
 

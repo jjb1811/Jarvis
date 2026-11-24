@@ -10,6 +10,15 @@ export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_I
 
 export type CloudKeyStatus = Record<string, boolean>;
 
+/** Minimal agent shape used by the store / agents UI */
+export interface ManagedAgent {
+  id: string;
+  name: string;
+  description?: string;
+  enabled?: boolean;
+  [key: string]: unknown;
+}
+
 let _tauriApiBase: string | null = null;
 
 export async function initApiBase(): Promise<void> {

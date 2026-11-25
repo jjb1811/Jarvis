@@ -594,105 +594,126 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+            <SettingRow
+              label="Speaking speed"
+              description={`Voice rate: ${Number(settings.voiceSpeed ?? 1).toFixed(2)}x (lower = slower)`}
+            >
+              <input
+                type="range"
+                min={0.5}
+                max={1.5}
+                step={0.05}
+                value={settings.voiceSpeed ?? 1}
+                onChange={(e) => {
+                  updateSettings({ voiceSpeed: parseFloat(e.target.value) });
+                  showSaved();
+                }}
+                disabled={!settings.voiceOutputEnabled}
+                className="w-40"
+                style={{ opacity: settings.voiceOutputEnabled ? 1 : 0.4 }}
+              />
+            </SettingRow>
             <SettingRow label="Voice backend" description="Server TTS when available, otherwise browser speech">
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{
-                    background: ttsHealth?.available ? 'var(--color-success)' : 'var(--color-text-tertiary)',
-                  }}
-                />
-                <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  {ttsHealth === null
-                    ? 'Checking...'
-                    : ttsHealth.available
-                      ? ttsHealth.backend === 'browser'
-                        ? 'Browser (built-in)'
-                        : `${ttsHealth.backend || 'ready'}${ttsHealth.voice_id ? ` / ${ttsHealth.voice_id}` : ''}`
-                      : 'Not configured'}
-                </span>
+              <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                {ttsHealth?.available
+                  ? ttsHealth.backend === 'browser'
+                    ? 'Browser (built-in)'
+                    : `${ttsHealth.backend || 'server'}${ttsHealth.voice_id ? ` / ${ttsHealth.voice_id}` : ''}`
+                  : 'Not configured'}
               </div>
             </SettingRow>
-            <SettingRow label="Mic backend" description="Server Whisper/Deepgram, or browser recognition">
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{
-                    background: speechHealth?.available ? 'var(--color-success)' : 'var(--color-text-tertiary)',
-                  }}
-                />
-                <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  {speechHealth === null
-                    ? 'Checking...'
-                    : speechHealth.available
-                      ? speechHealth.backend === 'browser'
-                        ? 'Browser (built-in)'
-                        : `Available${speechHealth.backend ? ` (${speechHealth.backend})` : ''}`
-                      : 'Not configured'}
-                </span>
+            <SettingRow label="Speech input backend" description="Server STT when available, otherwise browser recognition">
+              <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                {speechHealth?.available
+                  ? speechHealth.backend === 'browser'
+                    ? 'Browser (built-in)'
+                    : speechHealth.backend || 'server'
+                  : 'Not configured'}
               </div>
             </SettingRow>
           </Section>
 
           <Section title="Memory" icon={Brain}>
             <MemoryStatusRow status={memoryStatus} onRefresh={refreshMemoryStatus} />
-            <SettingRow label="Enable memory" description="Inject relevant memories into chat">
-              <input
-                type="checkbox"
-                checked={memoryEnabled}
-                onChange={(e) => {
-                  setMemoryEnabled(e.target.checked);
-                  persistMemoryLocal('oj-memory-enabled', e.target.checked ? '1' : '0');
+            <SettingRow label="Use memory in chat" description="Inject retrieved memories into prompts">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !memoryEnabled;
+                  setMemoryEnabled(next);
+                  persistMemoryLocal('oj-memory-enabled', next ? '1' : '0');
                 }}
-              />
+                className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                style={{
+                  background: memoryEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                }}
+              >
+                <span
+                  className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white"
+                  style={{
+                    transform: memoryEnabled ? 'translateX(20px)' : 'translateX(0)',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                  }}
+                />
+              </button>
             </SettingRow>
-            <SettingRow label="Top-K" description="Memory snippets to retrieve">
+            <SettingRow label="Top-K results" description={`Retrieve ${memoryTopK} memories per query`}>
               <input
-                type="number"
+                type="range"
                 min={1}
                 max={20}
+                step={1}
                 value={memoryTopK}
                 onChange={(e) => {
-                  const v = Number(e.target.value);
+                  const v = parseInt(e.target.value, 10);
                   setMemoryTopK(v);
                   persistMemoryLocal('oj-memory-topk', String(v));
                 }}
-                className="text-xs rounded-md px-2 py-1 w-16 outline-none"
-                style={{
-                  background: 'var(--color-bg-secondary)',
-                  border: '1px solid var(--color-border)',
-                  color: 'var(--color-text)',
+                className="w-40"
+              />
+            </SettingRow>
+            <SettingRow label="Min score" description={`Relevance threshold: ${memoryMinScore}`}>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={memoryMinScore}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  setMemoryMinScore(v);
+                  persistMemoryLocal('oj-memory-minscore', String(v));
                 }}
+                className="w-40"
+              />
+            </SettingRow>
+            <SettingRow label="Max memory tokens" description={`Budget: ${memoryMaxTokens} tokens`}>
+              <input
+                type="range"
+                min={200}
+                max={4000}
+                step={100}
+                value={memoryMaxTokens}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  setMemoryMaxTokens(v);
+                  persistMemoryLocal('oj-memory-maxtokens', String(v));
+                }}
+                className="w-40"
               />
             </SettingRow>
           </Section>
 
-          <Section title="Data" icon={Database}>
-            <SettingRow label="Clear local data" description="Remove cached settings and conversations">
-              <button
-                type="button"
-                className="flex items-center gap-1.5 text-xs px-2 py-1 rounded cursor-pointer"
-                style={{
-                  background: 'color-mix(in srgb, var(--color-error) 15%, transparent)',
-                  color: 'var(--color-error)',
-                }}
-                onClick={() => {
-                  if (confirm('Clear local OpenJarvis data from this browser?')) {
-                    Object.keys(localStorage)
-                      .filter((k) => k.startsWith('openjarvis') || k.startsWith('oj-'))
-                      .forEach((k) => localStorage.removeItem(k));
-                    window.location.reload();
-                  }
-                }}
-              >
-                <Trash2 size={13} /> Clear
-              </button>
-            </SettingRow>
+          <Section title="Models" icon={Download}>
+            <p className="text-xs mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+              Local Ollama models on this machine.
+            </p>
+            <OllamaModelList />
           </Section>
 
           <Section title="About" icon={Info}>
-            <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-              OpenJarvis — local-first AI assistant with Iron Man HUD.
+            <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              OpenJarvis / Jarvis desktop UI. Voice speed controls Piper and browser TTS rate.
             </p>
           </Section>
         </div>

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { synthesizeSpeech, fetchTtsHealth } from './api';
 import { toSpeakableText } from './message-text';
+import { useAppStore } from './store';
 
 export type TtsState = 'idle' | 'loading' | 'speaking';
 
@@ -36,6 +37,18 @@ let browserUtterance: SpeechSynthesisUtterance | null = null;
 
 function browserSpeechAvailable(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
+}
+
+function currentVoiceSpeed(): number {
+  try {
+    const s = useAppStore.getState().settings.voiceSpeed;
+    if (typeof s === 'number' && Number.isFinite(s)) {
+      return Math.min(1.5, Math.max(0.5, s));
+    }
+  } catch {
+    // store not ready
+  }
+  return 1.0;
 }
 
 export function shouldAutoplayFinishedReply(
@@ -100,7 +113,7 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
     } catch {
       // ignore
     }
-    utter.rate = 1.0;
+    utter.rate = currentVoiceSpeed();
 
     utter.onend = () => {
       if (mine !== token) {
@@ -188,6 +201,8 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     teardown();
     set({ state: 'loading', speakingId: id, error: null, errorId: null });
 
+    const speed = currentVoiceSpeed();
+
     // Always re-check server if we are not already sure Piper/server TTS works.
     // This is what makes "I installed Piper but still hear browser" recover.
     if (!get().serverAvailable) {
@@ -202,7 +217,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
       const ac = new AbortController();
       controller = ac;
       try {
-        const blob = await synthesizeSpeech(trimmed, { signal: ac.signal });
+        const blob = await synthesizeSpeech(trimmed, { speed, signal: ac.signal });
         if (mine !== token) return;
 
         const url = URL.createObjectURL(blob);

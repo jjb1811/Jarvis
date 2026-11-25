@@ -5,19 +5,21 @@ import { toSpeakableText } from './message-text';
 export type TtsState = 'idle' | 'loading' | 'speaking';
 
 /**
- * Voice output is a single shared resource: one utterance at a time, for the
- * whole app. Prefer the server TTS backend when available; otherwise use the
- * browser Web Speech API so "voice to reply" works without extra setup.
+ * Prefer server TTS (Piper Jarvis, etc.). Browser speech is a last resort only
+ * when the server is unavailable — never stick permanently on the browser path
+ * after a single failed probe, so installing Piper later takes effect on the
+ * next speak without a full reload.
  */
 interface TtsStore {
   state: TtsState;
   speakingId: string | null;
   error: string | null;
   errorId: string | null;
-  /** null until the health probe has answered. */
   available: boolean | null;
-  /** true when using browser speechSynthesis instead of server audio. */
-  browserFallback: boolean;
+  /** Server reported a real TTS backend (piper/kokoro/…). */
+  serverAvailable: boolean;
+  /** Last known backend label from health, for Settings-style display. */
+  backendLabel: string | null;
   autoSpokenId: string | null;
   speak: (id: string, text: string) => Promise<void>;
   stop: () => void;
@@ -79,7 +81,7 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
       set({
         state: 'idle',
         speakingId: null,
-        error: 'No text-to-speech available in this browser',
+        error: 'No text-to-speech available',
         errorId: id,
       });
       resolve();
@@ -88,7 +90,6 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
 
     const utter = new SpeechSynthesisUtterance(text);
     browserUtterance = utter;
-    // Prefer a British male voice when the OS exposes one (Jarvis-ish).
     try {
       const voices = window.speechSynthesis.getVoices();
       const preferred =
@@ -97,7 +98,7 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
         voices.find((v) => /^en/i.test(v.lang));
       if (preferred) utter.voice = preferred;
     } catch {
-      // ignore voice selection failures
+      // ignore
     }
     utter.rate = 1.0;
 
@@ -130,39 +131,49 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
   });
 }
 
+async function probeServerHealth(): Promise<{ ok: boolean; label: string | null }> {
+  try {
+    const health = await fetchTtsHealth();
+    if (health.available) {
+      const label = health.backend
+        ? `${health.backend}${health.voice_id ? ` / ${health.voice_id}` : ''}`
+        : 'server';
+      return { ok: true, label };
+    }
+  } catch {
+    // ignore
+  }
+  return { ok: false, label: null };
+}
+
 export const useTtsStore = create<TtsStore>((set, get) => ({
   state: 'idle',
   speakingId: null,
   error: null,
   errorId: null,
   available: null,
-  browserFallback: false,
+  serverAvailable: false,
+  backendLabel: null,
   autoSpokenId: null,
 
   ensureHealth: () => {
     if (healthProbe) return healthProbe;
-    healthProbe = fetchTtsHealth()
-      .then((health) => {
-        if (health.available) {
-          set({ available: true, browserFallback: false });
-          return;
-        }
-        // Server has no TTS backend — use browser voices instead of "not configured".
-        if (browserSpeechAvailable()) {
-          set({ available: true, browserFallback: true });
-        } else {
-          set({ available: false, browserFallback: false });
-          healthProbe = null;
-        }
-      })
-      .catch(() => {
-        if (browserSpeechAvailable()) {
-          set({ available: true, browserFallback: true });
-        } else {
-          set({ available: false, browserFallback: false });
-          healthProbe = null;
-        }
-      });
+    healthProbe = probeServerHealth().then(({ ok, label }) => {
+      if (ok) {
+        set({ available: true, serverAvailable: true, backendLabel: label });
+      } else if (browserSpeechAvailable()) {
+        set({
+          available: true,
+          serverAvailable: false,
+          backendLabel: 'browser',
+        });
+        // Allow a later speak() to re-probe in case Piper was installed mid-session.
+        healthProbe = null;
+      } else {
+        set({ available: false, serverAvailable: false, backendLabel: null });
+        healthProbe = null;
+      }
+    });
     return healthProbe;
   },
 
@@ -177,56 +188,70 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     teardown();
     set({ state: 'loading', speakingId: id, error: null, errorId: null });
 
-    // Prefer browser path when health decided we should (no server TTS).
-    if (get().browserFallback) {
+    // Always re-check server if we are not already sure Piper/server TTS works.
+    // This is what makes "I installed Piper but still hear browser" recover.
+    if (!get().serverAvailable) {
+      const { ok, label } = await probeServerHealth();
+      if (mine !== token) return;
+      if (ok) {
+        set({ available: true, serverAvailable: true, backendLabel: label });
+      }
+    }
+
+    if (get().serverAvailable) {
+      const ac = new AbortController();
+      controller = ac;
+      try {
+        const blob = await synthesizeSpeech(trimmed, { signal: ac.signal });
+        if (mine !== token) return;
+
+        const url = URL.createObjectURL(blob);
+        objectUrl = url;
+        const el = new Audio(url);
+        audio = el;
+
+        el.onended = () => {
+          if (mine !== token) return;
+          teardown();
+          set({ state: 'idle', speakingId: null });
+        };
+        el.onerror = () => {
+          if (mine !== token) return;
+          teardown();
+          set({
+            state: 'idle',
+            speakingId: null,
+            error: 'Playback failed',
+            errorId: id,
+          });
+        };
+
+        await el.play();
+        if (mine === token) set({ state: 'speaking', speakingId: id });
+        return;
+      } catch (err) {
+        if (mine !== token) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        // Mark server unhealthy so next attempts re-probe; fall through to browser.
+        set({ serverAvailable: false });
+        healthProbe = null;
+      }
+    }
+
+    // Server missing or failed — browser last resort.
+    if (browserSpeechAvailable()) {
+      set({ available: true, backendLabel: 'browser' });
       await speakWithBrowser(id, trimmed, mine, set);
       return;
     }
 
-    const ac = new AbortController();
-    controller = ac;
-
-    try {
-      const blob = await synthesizeSpeech(trimmed, { signal: ac.signal });
-      if (mine !== token) return;
-
-      const url = URL.createObjectURL(blob);
-      objectUrl = url;
-      const el = new Audio(url);
-      audio = el;
-
-      el.onended = () => {
-        if (mine !== token) return;
-        teardown();
-        set({ state: 'idle', speakingId: null });
-      };
-      el.onerror = () => {
-        if (mine !== token) return;
-        teardown();
-        set({ state: 'idle', speakingId: null, error: 'Playback failed', errorId: id });
-      };
-
-      await el.play();
-      if (mine === token) set({ state: 'speaking', speakingId: id });
-    } catch (err) {
-      if (mine !== token) return;
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-
-      // Server synthesize failed — try browser once so the user still hears a reply.
-      if (browserSpeechAvailable()) {
-        set({ browserFallback: true });
-        await speakWithBrowser(id, trimmed, mine, set);
-        return;
-      }
-
-      teardown();
-      set({
-        state: 'idle',
-        speakingId: null,
-        error: err instanceof Error ? err.message : 'Speech synthesis failed',
-        errorId: id,
-      });
-    }
+    teardown();
+    set({
+      state: 'idle',
+      speakingId: null,
+      error: 'Speech synthesis failed',
+      errorId: id,
+    });
   },
 
   stop: () => {
@@ -247,7 +272,8 @@ export function __resetTtsForTests(): void {
     error: null,
     errorId: null,
     available: null,
-    browserFallback: false,
+    serverAvailable: false,
+    backendLabel: null,
     autoSpokenId: null,
   });
 }

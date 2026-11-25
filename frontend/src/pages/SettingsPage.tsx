@@ -705,9 +705,9 @@ export function SettingsPage() {
             <SettingRow label="Auto-speak replies" description="Speak assistant replies with TTS when available">
               <input
                 type="checkbox"
-                checked={!!settings.autoSpeak}
+                checked={!!(settings as any).autoSpeak}
                 onChange={(e) => {
-                  updateSettings({ autoSpeak: e.target.checked });
+                  updateSettings({ autoSpeak: e.target.checked } as any);
                   showSaved();
                 }}
               />

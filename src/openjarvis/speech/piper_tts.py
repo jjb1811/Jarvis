@@ -1,0 +1,200 @@
+"""Piper TTS backend — local, free, offline neural speech.
+
+Default voice is the community **en_GB-jarvis** model (British RP), which is
+the closest free offline stand-in for a classic Jarvis assistant tone.
+
+Install::
+
+    pip install piper-tts
+
+On first use the Jarvis model is downloaded into
+``~/.openjarvis/voices/piper/`` (~60–80 MB for the high-quality variant).
+Override the model directory with ``OPENJARVIS_PIPER_VOICE_DIR`` or pass
+``model_path`` to the constructor.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import os
+import threading
+import urllib.request
+import wave
+from pathlib import Path
+from typing import List, Optional
+
+from openjarvis.core.registry import TTSRegistry
+from openjarvis.speech.tts import TTSBackend, TTSResult
+
+logger = logging.getLogger(__name__)
+
+# HuggingFace piper-voices (Rhasspy) — British "jarvis" high quality.
+_JARVIS_VOICE_ID = "en_GB-jarvis-high"
+_HF_BASE = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+    "en/en_GB/jarvis/high"
+)
+_MODEL_URL = f"{_HF_BASE}/en_GB-jarvis-high.onnx"
+_CONFIG_URL = f"{_HF_BASE}/en_GB-jarvis-high.onnx.json"
+
+_DEFAULT_VOICE_DIR = Path.home() / ".openjarvis" / "voices" / "piper"
+
+
+def _voice_dir() -> Path:
+    env = os.environ.get("OPENJARVIS_PIPER_VOICE_DIR", "").strip()
+    return Path(env) if env else _DEFAULT_VOICE_DIR
+
+
+def _download(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".partial")
+    logger.info("Downloading Piper voice asset: %s -> %s", url, dest)
+    try:
+        urllib.request.urlretrieve(url, tmp)  # noqa: S310 — fixed HF URLs
+        tmp.replace(dest)
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def ensure_jarvis_model(voice_dir: Optional[Path] = None) -> Path:
+    """Ensure the en_GB-jarvis-high ONNX model exists; download if needed.
+
+    Returns the path to the ``.onnx`` model file.
+    """
+    root = voice_dir or _voice_dir()
+    model = root / f"{_JARVIS_VOICE_ID}.onnx"
+    config = root / f"{_JARVIS_VOICE_ID}.onnx.json"
+    if not model.is_file():
+        _download(_MODEL_URL, model)
+    if not config.is_file():
+        _download(_CONFIG_URL, config)
+    return model
+
+
+@TTSRegistry.register("piper")
+class PiperTTSBackend(TTSBackend):
+    """Piper neural TTS with the free en_GB-jarvis voice by default."""
+
+    backend_id = "piper"
+
+    def __init__(
+        self,
+        *,
+        model_path: str = "",
+        voice_dir: str = "",
+        auto_download: bool = True,
+    ) -> None:
+        self._model_path = model_path
+        self._voice_dir = Path(voice_dir) if voice_dir else _voice_dir()
+        self._auto_download = auto_download
+        self._voice = None
+        self._lock = threading.RLock()
+        self._last_error: Optional[str] = None
+
+    def last_error(self) -> Optional[str]:
+        return self._last_error
+
+    def _resolve_model_path(self) -> Path:
+        if self._model_path:
+            p = Path(self._model_path)
+            if not p.is_file():
+                raise RuntimeError(f"Piper model not found: {p}")
+            return p
+        if self._auto_download:
+            return ensure_jarvis_model(self._voice_dir)
+        candidate = self._voice_dir / f"{_JARVIS_VOICE_ID}.onnx"
+        if candidate.is_file():
+            return candidate
+        raise RuntimeError(
+            f"Piper Jarvis model missing at {candidate}. "
+            "Install piper-tts and restart, or set OPENJARVIS_PIPER_VOICE_DIR."
+        )
+
+    def _ensure_voice(self):
+        with self._lock:
+            if self._voice is not None:
+                return self._voice
+            try:
+                from piper import PiperVoice  # type: ignore
+            except ImportError as exc:
+                self._last_error = "piper-tts not installed"
+                raise RuntimeError(
+                    "piper-tts package not installed. Install with: pip install piper-tts"
+                ) from exc
+
+            model = self._resolve_model_path()
+            try:
+                self._voice = PiperVoice.load(str(model))
+            except Exception as exc:
+                self._last_error = str(exc)
+                raise RuntimeError(f"Failed to load Piper model {model}: {exc}") from exc
+            self._last_error = None
+            logger.info("Piper TTS loaded: %s", model)
+            return self._voice
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        voice_id: str = _JARVIS_VOICE_ID,
+        speed: float = 1.0,
+        output_format: str = "wav",
+    ) -> TTSResult:
+        voice = self._ensure_voice()
+
+        # Piper length_scale: higher = slower. Map speed (1.0 = normal) inversely.
+        length_scale = 1.0 / max(0.5, min(2.0, float(speed) or 1.0))
+
+        buf = io.BytesIO()
+        with self._lock:
+            with wave.open(buf, "wb") as wav_file:
+                # Newer piper-tts exposes synthesize_wav; older uses synthesize(text, wav_file).
+                synthesize_wav = getattr(voice, "synthesize_wav", None)
+                if callable(synthesize_wav):
+                    try:
+                        from piper import SynthesisConfig  # type: ignore
+
+                        cfg = SynthesisConfig(length_scale=length_scale)
+                        synthesize_wav(text, wav_file, syn_config=cfg)
+                    except TypeError:
+                        synthesize_wav(text, wav_file)
+                    except ImportError:
+                        synthesize_wav(text, wav_file)
+                else:
+                    # Legacy API
+                    try:
+                        voice.synthesize(text, wav_file, length_scale=length_scale)
+                    except TypeError:
+                        voice.synthesize(text, wav_file)
+
+        audio = buf.getvalue()
+        sample_rate = getattr(getattr(voice, "config", None), "sample_rate", 22050) or 22050
+
+        return TTSResult(
+            audio=audio,
+            format="wav",
+            voice_id=voice_id or _JARVIS_VOICE_ID,
+            sample_rate=int(sample_rate),
+            metadata={"backend": "piper", "model": _JARVIS_VOICE_ID},
+        )
+
+    def available_voices(self) -> List[str]:
+        return [_JARVIS_VOICE_ID, "jarvis", "en_GB-jarvis"]
+
+    def health(self) -> bool:
+        try:
+            self._ensure_voice()
+            return True
+        except Exception as exc:
+            self._last_error = str(exc)
+            logger.debug("Piper TTS health failed: %s", exc)
+            return False
+
+
+__all__ = ["PiperTTSBackend", "ensure_jarvis_model"]

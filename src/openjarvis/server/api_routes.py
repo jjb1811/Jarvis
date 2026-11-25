@@ -250,6 +250,21 @@ def include_all_routes(app: FastAPI) -> None:
             app.include_router(global_router)
             app.include_router(tools_router)
             app.include_router(sendblue_router)
+
+            # Frontend calls /v1/agent-templates; backend templates live at /v1/templates.
+            alias = APIRouter(prefix="/v1/agent-templates", tags=["templates"])
+
+            @alias.get("")
+            async def list_agent_templates_alias():
+                # Prefer AgentManager helper when present; fall back to empty list.
+                list_fn = getattr(mgr, "list_templates", None)
+                if callable(list_fn):
+                    templates = list_fn()
+                else:
+                    templates = []
+                return {"templates": templates}
+
+            app.include_router(alias)
             logger.info("Managed-agent API routes registered")
         except Exception:
             logger.exception("Failed to register managed-agent API routes")

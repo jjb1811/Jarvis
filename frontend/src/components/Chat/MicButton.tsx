@@ -13,9 +13,9 @@ export function MicButton({ state, onClick, disabled, reason }: MicButtonProps) 
 
   const tooltipText =
     reason === 'not-enabled'
-      ? 'Enable in Settings'
+      ? 'Turn on Speech-to-Text in Settings'
       : reason === 'no-backend'
-        ? 'Speech backend not configured'
+        ? 'Speech not available in this browser'
         : reason === 'streaming'
           ? 'Wait for response'
           : state === 'recording'

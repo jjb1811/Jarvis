@@ -1,16 +1,15 @@
 """Piper TTS backend — local, free, offline neural speech.
 
-Default voice is the community **en_GB-jarvis** model (British RP), which is
-the closest free offline stand-in for a classic Jarvis assistant tone.
+Default voice is the community **Jarvis** model (British RP) from
+https://huggingface.co/jgkawell/jarvis — a free offline stand-in for a classic
+Jarvis assistant tone (not the copyrighted Iron Man recording).
 
 Install::
 
-    pip install piper-tts
+    uv pip install piper-tts
 
-On first use the Jarvis model is downloaded into
-``~/.openjarvis/voices/piper/`` (~60–80 MB for the high-quality variant).
-Override the model directory with ``OPENJARVIS_PIPER_VOICE_DIR`` or pass
-``model_path`` to the constructor.
+On first use the high-quality model (~110 MB) is downloaded into
+``~/.openjarvis/voices/piper/``.
 """
 
 from __future__ import annotations
@@ -29,14 +28,15 @@ from openjarvis.speech.tts import TTSBackend, TTSResult
 
 logger = logging.getLogger(__name__)
 
-# HuggingFace piper-voices (Rhasspy) — British "jarvis" high quality.
+# Community Jarvis voice (Jack Kawell) — not on rhasspy/piper-voices main anymore.
 _JARVIS_VOICE_ID = "en_GB-jarvis-high"
 _HF_BASE = (
-    "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+    "https://huggingface.co/jgkawell/jarvis/resolve/main/"
     "en/en_GB/jarvis/high"
 )
-_MODEL_URL = f"{_HF_BASE}/en_GB-jarvis-high.onnx"
-_CONFIG_URL = f"{_HF_BASE}/en_GB-jarvis-high.onnx.json"
+# Remote filenames on HF differ slightly from our local names.
+_MODEL_URL = f"{_HF_BASE}/jarvis-high.onnx"
+_CONFIG_URL = f"{_HF_BASE}/jarvis-high.onnx.json"
 
 _DEFAULT_VOICE_DIR = Path.home() / ".openjarvis" / "voices" / "piper"
 
@@ -51,7 +51,17 @@ def _download(url: str, dest: Path) -> None:
     tmp = dest.with_suffix(dest.suffix + ".partial")
     logger.info("Downloading Piper voice asset: %s -> %s", url, dest)
     try:
-        urllib.request.urlretrieve(url, tmp)  # noqa: S310 — fixed HF URLs
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "OpenJarvis-PiperSetup/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=300) as resp:  # noqa: S310
+            with open(tmp, "wb") as out:
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
         tmp.replace(dest)
     except Exception:
         if tmp.exists():
@@ -63,23 +73,23 @@ def _download(url: str, dest: Path) -> None:
 
 
 def ensure_jarvis_model(voice_dir: Optional[Path] = None) -> Path:
-    """Ensure the en_GB-jarvis-high ONNX model exists; download if needed.
+    """Ensure the Jarvis high ONNX model exists; download if needed.
 
     Returns the path to the ``.onnx`` model file.
     """
     root = voice_dir or _voice_dir()
     model = root / f"{_JARVIS_VOICE_ID}.onnx"
     config = root / f"{_JARVIS_VOICE_ID}.onnx.json"
-    if not model.is_file():
+    if not model.is_file() or model.stat().st_size < 1_000_000:
         _download(_MODEL_URL, model)
-    if not config.is_file():
+    if not config.is_file() or config.stat().st_size < 100:
         _download(_CONFIG_URL, config)
     return model
 
 
 @TTSRegistry.register("piper")
 class PiperTTSBackend(TTSBackend):
-    """Piper neural TTS with the free en_GB-jarvis voice by default."""
+    """Piper neural TTS with the free community Jarvis voice by default."""
 
     backend_id = "piper"
 
@@ -113,7 +123,7 @@ class PiperTTSBackend(TTSBackend):
             return candidate
         raise RuntimeError(
             f"Piper Jarvis model missing at {candidate}. "
-            "Install piper-tts and restart, or set OPENJARVIS_PIPER_VOICE_DIR."
+            "Run: uv run python -c \"from openjarvis.speech.piper_tts import ensure_jarvis_model; print(ensure_jarvis_model())\""
         )
 
     def _ensure_voice(self):
@@ -125,7 +135,7 @@ class PiperTTSBackend(TTSBackend):
             except ImportError as exc:
                 self._last_error = "piper-tts not installed"
                 raise RuntimeError(
-                    "piper-tts package not installed. Install with: pip install piper-tts"
+                    "piper-tts package not installed. Install with: uv pip install piper-tts"
                 ) from exc
 
             model = self._resolve_model_path()
@@ -148,13 +158,11 @@ class PiperTTSBackend(TTSBackend):
     ) -> TTSResult:
         voice = self._ensure_voice()
 
-        # Piper length_scale: higher = slower. Map speed (1.0 = normal) inversely.
         length_scale = 1.0 / max(0.5, min(2.0, float(speed) or 1.0))
 
         buf = io.BytesIO()
         with self._lock:
             with wave.open(buf, "wb") as wav_file:
-                # Newer piper-tts exposes synthesize_wav; older uses synthesize(text, wav_file).
                 synthesize_wav = getattr(voice, "synthesize_wav", None)
                 if callable(synthesize_wav):
                     try:
@@ -167,7 +175,6 @@ class PiperTTSBackend(TTSBackend):
                     except ImportError:
                         synthesize_wav(text, wav_file)
                 else:
-                    # Legacy API
                     try:
                         voice.synthesize(text, wav_file, length_scale=length_scale)
                     except TypeError:

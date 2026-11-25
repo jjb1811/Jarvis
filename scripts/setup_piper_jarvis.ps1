@@ -1,33 +1,31 @@
-# Install Piper TTS + download the free en_GB-jarvis voice for OpenJarvis.
-# Run in PowerShell or Git Bash from anywhere.
+# Install Piper TTS into the same uv environment Jarvis uses, and download
+# the free en_GB-jarvis voice model.
+#
+# Run from the Jarvis repo root in PowerShell:
+#   powershell -ExecutionPolicy Bypass -File scripts/setup_piper_jarvis.ps1
+#
+# Or in Git Bash:
+#   uv pip install piper-tts
+#   uv run python -c "from openjarvis.speech.piper_tts import ensure_jarvis_model; print(ensure_jarvis_model())"
 
 $ErrorActionPreference = "Stop"
-
-Write-Host "Installing piper-tts..." -ForegroundColor Cyan
-python -m pip install --upgrade piper-tts
-
-$voiceDir = Join-Path $env:USERPROFILE ".openjarvis\voices\piper"
-New-Item -ItemType Directory -Force -Path $voiceDir | Out-Null
-
-$model = Join-Path $voiceDir "en_GB-jarvis-high.onnx"
-$config = Join-Path $voiceDir "en_GB-jarvis-high.onnx.json"
-$base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/jarvis/high"
-
-if (-not (Test-Path $model)) {
-  Write-Host "Downloading Jarvis model (this may take a minute)..." -ForegroundColor Cyan
-  Invoke-WebRequest -Uri "$base/en_GB-jarvis-high.onnx" -OutFile $model
-} else {
-  Write-Host "Model already present: $model" -ForegroundColor Green
+Set-Location (Split-Path -Parent $PSScriptRoot)
+if (-not (Test-Path (Join-Path (Get-Location) "pyproject.toml"))) {
+  Set-Location $PSScriptRoot
+  Set-Location ..
 }
 
-if (-not (Test-Path $config)) {
-  Write-Host "Downloading model config..." -ForegroundColor Cyan
-  Invoke-WebRequest -Uri "$base/en_GB-jarvis-high.onnx.json" -OutFile $config
-} else {
-  Write-Host "Config already present: $config" -ForegroundColor Green
+Write-Host "Installing piper-tts via uv (Jarvis backend env)..." -ForegroundColor Cyan
+uv pip install piper-tts
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "uv pip failed; trying: uv add piper-tts" -ForegroundColor Yellow
+  uv add piper-tts
 }
+
+Write-Host "Downloading en_GB-jarvis-high model if needed..." -ForegroundColor Cyan
+uv run python -c "from openjarvis.speech.piper_tts import ensure_jarvis_model; print(ensure_jarvis_model())"
 
 Write-Host ""
-Write-Host "Done. Restart Jarvis (backend) so it picks up Piper." -ForegroundColor Green
-Write-Host "Voice files: $voiceDir" -ForegroundColor Gray
-Write-Host "In Settings, Voice backend should show: piper / en_GB-jarvis-high" -ForegroundColor Gray
+Write-Host "Done. Fully restart Jarvis (Stop-Jarvis then Start-Jarvis)." -ForegroundColor Green
+Write-Host "Then check: curl http://127.0.0.1:8000/v1/speech/tts/health" -ForegroundColor Gray
+Write-Host "Expect: backend = piper" -ForegroundColor Gray

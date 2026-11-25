@@ -337,7 +337,7 @@ export function SettingsPage() {
             )}
           </div>
           <p className="text-sm mt-2" style={{ color: 'var(--color-text-secondary)' }}>
-            Appearance, profile, connection, memory, and speech.
+            Appearance, profile, connection, model defaults, memory, and speech.
           </p>
         </header>
 
@@ -547,6 +547,31 @@ export function SettingsPage() {
             <OllamaModelList />
           </Section>
 
+          <Section title="Model Defaults" icon={Cpu}>
+            <SettingRow label="Temperature" description={`Creativity: ${settings.temperature} (0 = focused, 2 = creative)`}>
+              <input
+                type="range"
+                min="0"
+                max="2"
+                step="0.1"
+                value={settings.temperature}
+                onChange={(e) => { updateSettings({ temperature: parseFloat(e.target.value) }); showSaved(); }}
+                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+              />
+            </SettingRow>
+            <SettingRow label="Max tokens" description={`Reply length limit: ${settings.maxTokens}`}>
+              <input
+                type="range"
+                min="256"
+                max="32768"
+                step="256"
+                value={settings.maxTokens}
+                onChange={(e) => { updateSettings({ maxTokens: parseInt(e.target.value, 10) }); showSaved(); }}
+                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+              />
+            </SettingRow>
+          </Section>
+
           <Section title="API Keys" icon={Key}>
             <p className="text-xs mb-3" style={{ color: 'var(--color-text-secondary)' }}>
               Cloud provider keys (desktop app). Keys are stored securely on this machine.
@@ -671,42 +696,102 @@ export function SettingsPage() {
           </Section>
 
           <Section title="Speech" icon={Mic}>
-            <SettingRow
-              label="Speech-to-text"
-              description={speechHealth?.available ? `Backend: ${speechHealth.backend || 'ready'}` : 'Unavailable'}
-            >
-              <span
-                className="text-xs"
-                style={{ color: speechHealth?.available ? 'var(--color-success)' : 'var(--color-text-tertiary)' }}
-              >
-                {speechHealth?.available ? 'Online' : 'Offline'}
-              </span>
-            </SettingRow>
-            <SettingRow
-              label="Text-to-speech"
-              description={
-                ttsHealth?.available
-                  ? `Backend: ${ttsHealth.backend || 'ready'}${ttsHealth.voice_id ? ` · ${ttsHealth.voice_id}` : ''}`
-                  : 'Unavailable'
-              }
-            >
-              <span
-                className="text-xs"
-                style={{ color: ttsHealth?.available ? 'var(--color-success)' : 'var(--color-text-tertiary)' }}
-              >
-                {ttsHealth?.available ? 'Online' : 'Offline'}
-              </span>
-            </SettingRow>
-            <SettingRow label="Auto-speak replies" description="Speak assistant replies with TTS when available">
-              <input
-                type="checkbox"
-                checked={!!(settings as any).autoSpeak}
-                onChange={(e) => {
-                  updateSettings({ autoSpeak: e.target.checked } as any);
-                  showSaved();
+            <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
+              <button
+                type="button"
+                onClick={() => { updateSettings({ speechEnabled: !settings.speechEnabled }); showSaved(); }}
+                className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                style={{
+                  background: settings.speechEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
                 }}
-              />
+              >
+                <span
+                  className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white"
+                  style={{
+                    transform: settings.speechEnabled ? 'translateX(20px)' : 'translateX(0)',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                  }}
+                />
+              </button>
             </SettingRow>
+            <SettingRow label="Text-to-Speech" description="Show a read-aloud button on assistant replies">
+              <button
+                type="button"
+                onClick={() => { updateSettings({ voiceOutputEnabled: !settings.voiceOutputEnabled }); showSaved(); }}
+                className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                style={{
+                  background: settings.voiceOutputEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                }}
+              >
+                <span
+                  className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white"
+                  style={{
+                    transform: settings.voiceOutputEnabled ? 'translateX(20px)' : 'translateX(0)',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                  }}
+                />
+              </button>
+            </SettingRow>
+            <SettingRow label="Auto-play voice" description="Automatically speak each assistant reply">
+              <button
+                type="button"
+                onClick={() => { updateSettings({ voiceAutoplay: !settings.voiceAutoplay }); showSaved(); }}
+                disabled={!settings.voiceOutputEnabled}
+                className="relative w-11 h-6 rounded-full transition-colors"
+                style={{
+                  background: settings.voiceAutoplay && settings.voiceOutputEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                  opacity: settings.voiceOutputEnabled ? 1 : 0.4,
+                  cursor: settings.voiceOutputEnabled ? 'pointer' : 'default',
+                }}
+              >
+                <span
+                  className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white"
+                  style={{
+                    transform: settings.voiceAutoplay && settings.voiceOutputEnabled ? 'translateX(20px)' : 'translateX(0)',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                  }}
+                />
+              </button>
+            </SettingRow>
+            <SettingRow label="Voice backend" description="Backend and voice used for spoken replies">
+              <div className="flex items-center gap-2">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{
+                    background: ttsHealth?.available ? 'var(--color-success)' : 'var(--color-text-tertiary)',
+                  }}
+                />
+                <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  {ttsHealth === null
+                    ? 'Checking...'
+                    : ttsHealth.available
+                      ? `${ttsHealth.backend || 'ready'}${ttsHealth.voice_id ? ` / ${ttsHealth.voice_id}` : ''}`
+                      : 'Not configured'}
+                </span>
+              </div>
+            </SettingRow>
+            <SettingRow label="Mic backend" description="Requires Whisper, Deepgram, or another speech backend">
+              <div className="flex items-center gap-2">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{
+                    background: speechHealth?.available ? 'var(--color-success)' : 'var(--color-text-tertiary)',
+                  }}
+                />
+                <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  {speechHealth === null
+                    ? 'Checking...'
+                    : speechHealth.available
+                      ? `Available${speechHealth.backend ? ` (${speechHealth.backend})` : ''}`
+                      : 'Not configured'}
+                </span>
+              </div>
+            </SettingRow>
+            {speechHealth && !speechHealth.available && (
+              <div className="text-xs mt-2 px-1" style={{ color: 'var(--color-text-tertiary)' }}>
+                Set up a speech backend to use voice input. See the OpenJarvis docs for Whisper / Deepgram setup.
+              </div>
+            )}
           </Section>
 
           <Section title="Data" icon={Database}>

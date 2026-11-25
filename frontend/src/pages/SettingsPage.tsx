@@ -61,7 +61,7 @@ function OllamaModelList() {
     return (
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
         No Ollama models found. Install models with{' '}
-        <code className="px-1 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>ollama pull <model></code>
+        <code className="px-1 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>{'ollama pull <model>'}</code>
       </p>
     );
   }
@@ -200,7 +200,6 @@ export function SettingsPage() {
   const [memoryMinScore, setMemoryMinScore] = useState(() => Number(localStorage.getItem('oj-memory-minscore') || '0.3'));
   const [memoryMaxTokens, setMemoryMaxTokens] = useState(() => Number(localStorage.getItem('oj-memory-maxtokens') || '1500'));
 
-  // Inference source
   const [srcKind, setSrcKind] = useState<InferenceSource['kind']>('ollama');
   const [customHost, setCustomHost] = useState('http://127.0.0.1:11434');
   const [customModel, setCustomModel] = useState('');
@@ -208,18 +207,15 @@ export function SettingsPage() {
   const [customKey, setCustomKey] = useState('');
   const [srcMsg, setSrcMsg] = useState('');
 
-  // Profile / About You
   const [profileContent, setProfileContent] = useState('');
   const [profilePath, setProfilePath] = useState('');
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState('');
 
-  // Cloud keys
   const [cloudKeys, setCloudKeys] = useState<Record<string, boolean>>({});
   const [cloudKeyInputs, setCloudKeyInputs] = useState<Record<string, string>>({});
 
-  // Auto-update
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(() => !isAutoUpdateDisabled());
 
   const showSaved = () => {
@@ -376,7 +372,6 @@ export function SettingsPage() {
             </SettingRow>
           </Section>
 
-          {/* About You — USER.md persistent profile */}
           <Section title="About You" icon={User}>
             <p className="text-xs mb-3" style={{ color: 'var(--color-text-secondary)' }}>
               Tell Jarvis about yourself. This is saved to USER.md and injected into the assistant context so it persists across chats.

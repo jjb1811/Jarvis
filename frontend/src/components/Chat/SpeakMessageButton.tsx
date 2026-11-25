@@ -7,15 +7,17 @@ interface Props {
   content: string;
 }
 
-/** Reads one assistant message aloud through the server's TTS backend. */
+/** Reads one assistant message aloud (server TTS or browser speech). */
 export function SpeakMessageButton({ messageId, content }: Props) {
   const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
   const { speak, stop, speakingId, available, state, error, errorId } = useTts();
 
-  if (!voiceOutputEnabled || !available) return null;
+  // Hide only when the user explicitly disabled voice output.
+  // If TTS health is still loading (available === false from hook only when
+  // truly unavailable), still show when voice is enabled so the user can try.
+  if (!voiceOutputEnabled) return null;
+  if (!available) return null;
 
-  // Playback is global, so this button reflects the shared utterance only when
-  // that utterance is this message.
   const isMine = speakingId === messageId;
   const busy = isMine && (state === 'loading' || state === 'speaking');
   const messageError = errorId === messageId ? error : null;

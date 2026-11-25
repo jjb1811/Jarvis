@@ -1,4 +1,4 @@
-"""Extended API routes — profile + speech (STT/TTS)."""
+"""Extended API routes — profile + speech (STT/TTS) + managed agents."""
 
 from __future__ import annotations
 
@@ -229,3 +229,34 @@ def include_all_routes(app: FastAPI) -> None:
         app.include_router(speech_router)
     except Exception:
         logger.debug("Speech routes not registered", exc_info=True)
+
+    # Managed agents (Agents page) — requires app.state.agent_manager from serve.py
+    mgr = getattr(app.state, "agent_manager", None)
+    if mgr is not None:
+        try:
+            from openjarvis.server.agent_manager_routes import (
+                create_agent_manager_router,
+            )
+
+            (
+                agents_router,
+                templates_router,
+                global_router,
+                tools_router,
+                sendblue_router,
+            ) = create_agent_manager_router(mgr)
+            app.include_router(agents_router)
+            app.include_router(templates_router)
+            app.include_router(global_router)
+            app.include_router(tools_router)
+            app.include_router(sendblue_router)
+            logger.info("Managed-agent API routes registered")
+        except Exception:
+            logger.exception("Failed to register managed-agent API routes")
+
+    try:
+        from openjarvis.server.approval_routes import router as approval_router
+
+        app.include_router(approval_router)
+    except Exception:
+        logger.debug("Approval routes not registered", exc_info=True)

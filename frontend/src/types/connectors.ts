@@ -105,14 +105,14 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     unitLabel: 'emails',
     steps: [
       {
-        label: 'Make sure 2-Step Verification is enabled, then generate a 16-character App Password (Mail / Other / "OpenJarvis"). Paste it below — spaces are fine, and use the app password, not your regular Gmail password.',
+        label: 'Make sure 2-Step Verification is enabled, then generate an App Password and paste it below.',
         url: 'https://myaccount.google.com/apppasswords',
         urlLabel: 'How to get an app password →',
       },
     ],
     inputFields: [
       { name: 'email', placeholder: 'you@gmail.com', type: 'text' },
-      { name: 'password', placeholder: 'App password (xxxx xxxx xxxx xxxx)', type: 'password' },
+      { name: 'password', placeholder: 'App password', type: 'password' },
     ],
   },
   {
@@ -126,7 +126,7 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     unitLabel: 'messages',
     steps: [
       {
-        label: 'Create a Slack app and install it with a User OAuth Token (xoxp-...).',
+        label: 'Create a Slack app and paste a User OAuth Token (xoxp-...).',
         url: 'https://api.slack.com/apps',
         urlLabel: 'Open Slack Apps',
       },
@@ -187,7 +187,7 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
   {
     connector_id: 'github',
     display_name: 'GitHub',
-    auth_type: 'token',
+    auth_type: 'oauth',
     category: 'other',
     icon: 'Code',
     color: 'text-gray-200',
@@ -195,12 +195,12 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     unitLabel: 'items',
     steps: [
       {
-        label: 'Create a Personal Access Token on GitHub. Classic: repo + notifications scopes. Fine-grained: repository access plus Issues and Pull requests read.',
+        label: 'Create a Personal Access Token on GitHub (classic: repo + notifications; fine-grained: Issues + Pull requests read).',
         url: 'https://github.com/settings/tokens',
         urlLabel: 'Create a token →',
       },
       {
-        label: 'Paste the token below and connect. Jarvis will index notifications, issues assigned to you, and open PRs you authored.',
+        label: 'Paste the token below and connect.',
       },
     ],
     inputFields: [
@@ -210,7 +210,7 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
   {
     connector_id: 'metatrader5',
     display_name: 'MetaTrader 5',
-    auth_type: 'local',
+    auth_type: 'oauth',
     category: 'other',
     icon: 'Activity',
     color: 'text-emerald-400',
@@ -221,20 +221,20 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
         label: 'Install and open MetaTrader 5 on this Windows PC, and log in to your trading account.',
       },
       {
-        label: 'Install the MetaTrader5 Python package into the Jarvis environment (Windows only): uv pip install MetaTrader5',
+        label: 'Install the package: uv pip install MetaTrader5',
       },
       {
-        label: 'Optional: paste the full path to terminal64.exe if MT5 is not in the default location. Leave blank to use the default install, then click Connect.',
+        label: 'Optional: paste the full path to terminal64.exe. Leave blank for the default install, then Connect.',
       },
     ],
     troubleshooting: [
-      'MetaTrader5 only works on Windows with the terminal running.',
-      'If initialize fails, open MT5 first, then reconnect.',
+      'Windows only — requires a running MT5 terminal.',
+      'If connect fails, open MT5 first, then try again.',
     ],
     inputFields: [
       {
-        name: 'path',
-        placeholder: 'C:\\Program Files\\MetaTrader 5\\terminal64.exe (optional)',
+        name: 'token',
+        placeholder: 'C:\\Program Files\\MetaTrader 5\\terminal64.exe (optional — leave blank for default)',
         type: 'text',
         required: false,
       },

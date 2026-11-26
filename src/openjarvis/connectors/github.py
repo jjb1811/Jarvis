@@ -1,7 +1,6 @@
 """GitHub data connector — notifications, assigned issues, and open PRs.
 
-Uses a Personal Access Token (classic or fine-grained) stored under
-``~/.openjarvis/connectors/github.json``.
+Uses a Personal Access Token stored under ``~/.openjarvis/connectors/github.json``.
 """
 
 from __future__ import annotations
@@ -55,7 +54,9 @@ class GitHubConnector(BaseConnector):
 
     connector_id = "github"
     display_name = "GitHub"
-    auth_type = "token"
+    # Use oauth so the connect endpoint routes req.token → handle_callback
+    # (same path as Slack/Granola token paste).
+    auth_type = "oauth"
 
     def __init__(self, *, token_path: str = _DEFAULT_TOKEN_PATH) -> None:
         self._token_path = Path(token_path)
@@ -66,15 +67,17 @@ class GitHubConnector(BaseConnector):
         return str(data["token"]).strip()
 
     def set_token(self, token: str) -> None:
-        """Validate a PAT and persist it."""
         token = (token or "").strip()
         if not token:
             raise ValueError("A GitHub personal access token is required")
-        # Prove the token works before writing credentials.
         _get_json(token, "/user")
         from openjarvis.security.file_utils import secure_write_json
 
         secure_write_json(self._token_path, {"token": token})
+
+    def handle_callback(self, code: str) -> None:
+        """Accept a pasted PAT from Data Sources."""
+        self.set_token(code)
 
     def is_connected(self) -> bool:
         try:
@@ -93,7 +96,6 @@ class GitHubConnector(BaseConnector):
         self._status.state = "syncing"
         count = 0
 
-        # --- Notifications ---
         notif_params: Dict[str, str] = {"all": "true", "per_page": "50"}
         if since is not None:
             notif_params["since"] = since.astimezone(timezone.utc).strftime(
@@ -130,7 +132,6 @@ class GitHubConnector(BaseConnector):
             )
             count += 1
 
-        # --- Issues assigned to the authenticated user ---
         try:
             issues: List[Dict[str, Any]] = _get_json(
                 token,
@@ -146,9 +147,6 @@ class GitHubConnector(BaseConnector):
             issues = []
 
         for issue in issues:
-            # Pull requests also appear under /issues; skip pure PRs here
-            # (handled below) when pull_request key is present — still useful
-            # as issue-shaped docs, so include all.
             issue_id = str(issue.get("id", ""))
             number = issue.get("number", "")
             repo_url = (issue.get("repository_url") or "").rstrip("/")
@@ -180,7 +178,6 @@ class GitHubConnector(BaseConnector):
             )
             count += 1
 
-        # --- Open PRs created by the user ---
         try:
             me = _get_json(token, "/user")
             login = me.get("login") or ""

@@ -105,14 +105,49 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     unitLabel: 'emails',
     steps: [
       {
-        label: 'Make sure 2-Step Verification is enabled, then generate an App Password and paste it below.',
+        label: 'Make sure 2-Step Verification is enabled, then generate a 16-character App Password (Mail / Other / "OpenJarvis"). Paste it below — spaces are fine, and use the app password, not your regular Gmail password.',
         url: 'https://myaccount.google.com/apppasswords',
         urlLabel: 'How to get an app password →',
       },
     ],
+    troubleshooting: [
+      "Don't see App Passwords? Make sure 2-Step Verification is enabled first.",
+      "Google Workspace user? Your admin may need to enable App Passwords for your organization.",
+    ],
     inputFields: [
       { name: 'email', placeholder: 'you@gmail.com', type: 'text' },
+      { name: 'password', placeholder: 'App password (xxxx xxxx xxxx xxxx)', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'imap',
+    display_name: 'Email (IMAP)',
+    auth_type: 'oauth',
+    category: 'communication',
+    icon: 'Mail',
+    color: 'text-amber-400',
+    description: 'Any IMAP mailbox',
+    unitLabel: 'emails',
+    steps: [
+      {
+        label: 'Generate an app password with your email provider (IMAP must be enabled), then enter your email address and app password.',
+      },
+    ],
+    inputFields: [
+      { name: 'email', placeholder: 'you@example.com', type: 'text' },
       { name: 'password', placeholder: 'App password', type: 'password' },
+      { name: 'host', placeholder: 'IMAP host (optional; auto-detected)', type: 'text', required: false },
+      { name: 'port', placeholder: 'Port (optional; 993 or 143)', type: 'number', required: false },
+      {
+        name: 'security',
+        placeholder: 'Connection security',
+        type: 'select',
+        defaultValue: 'tls',
+        options: [
+          { value: 'tls', label: 'TLS (usually port 993)' },
+          { value: 'starttls', label: 'STARTTLS (usually port 143)' },
+        ],
+      },
     ],
   },
   {
@@ -122,11 +157,11 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     category: 'communication',
     icon: 'Hash',
     color: 'text-purple-400',
-    description: 'Messages from channels and DMs',
+    description: 'Read messages from channels, private channels, DMs, and group DMs',
     unitLabel: 'messages',
     steps: [
       {
-        label: 'Create a Slack app and paste a User OAuth Token (xoxp-...).',
+        label: 'Create a Slack app, add User Token Scopes, install to workspace, and paste the User OAuth Token (xoxp-...).',
         url: 'https://api.slack.com/apps',
         urlLabel: 'Open Slack Apps',
       },
@@ -146,13 +181,44 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     unitLabel: 'pages',
     steps: [
       {
-        label: 'Create an internal integration and share pages with it.',
+        label: 'Create an internal integration, copy the secret, and share your pages with the integration.',
         url: 'https://www.notion.so/profile/integrations',
         urlLabel: 'Open Notion Integrations',
       },
     ],
     inputFields: [
       { name: 'token', placeholder: 'ntn_...', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'granola',
+    display_name: 'Granola',
+    auth_type: 'oauth',
+    category: 'documents',
+    icon: 'Mic',
+    color: 'text-amber-400',
+    description: 'AI meeting notes',
+    unitLabel: 'meeting notes',
+    steps: [
+      { label: 'Open Granola → Settings → API → Generate API Key, then paste it below.' },
+    ],
+    inputFields: [
+      { name: 'token', placeholder: 'grn_...', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'imessage',
+    display_name: 'iMessage',
+    auth_type: 'local',
+    category: 'communication',
+    icon: 'MessageSquare',
+    color: 'text-green-400',
+    description: 'macOS Messages history',
+    unitLabel: 'messages',
+    steps: [
+      {
+        label: 'On macOS, grant Full Disk Access to Terminal (or OpenJarvis). iMessage is detected automatically.',
+      },
     ],
   },
   {
@@ -164,7 +230,9 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     color: 'text-purple-300',
     description: 'Markdown vault',
     unitLabel: 'notes',
-    steps: [{ label: 'Paste the full path to your Obsidian vault folder.' }],
+    steps: [
+      { label: 'Paste the full path to your Obsidian vault folder.' },
+    ],
     inputFields: [
       { name: 'path', placeholder: '/Users/you/Documents/MyVault', type: 'text' },
     ],
@@ -178,10 +246,143 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     color: 'text-blue-400',
     description: 'Docs, Sheets, and files',
     unitLabel: 'files',
-    steps: [{ label: 'Create OAuth client credentials in Google Cloud and paste Client ID / Secret.' }],
+    steps: [
+      {
+        label: 'Create OAuth client credentials in Google Cloud, enable Drive API, and paste Client ID / Secret.',
+        url: 'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+        urlLabel: 'Enable Drive API',
+      },
+    ],
     inputFields: [
       { name: 'email', placeholder: 'Client ID', type: 'text' },
       { name: 'password', placeholder: 'Client Secret', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'gcalendar',
+    display_name: 'Google Calendar',
+    auth_type: 'oauth',
+    category: 'pim',
+    icon: 'Calendar',
+    color: 'text-blue-400',
+    description: 'Events and meetings',
+    unitLabel: 'events',
+    steps: [
+      {
+        label: 'Enable Google Calendar API and create OAuth client credentials, then paste Client ID / Secret.',
+        url: 'https://console.cloud.google.com/apis/library/calendar-json.googleapis.com',
+        urlLabel: 'Enable Calendar API',
+      },
+    ],
+    inputFields: [
+      { name: 'email', placeholder: 'Client ID', type: 'text' },
+      { name: 'password', placeholder: 'Client Secret', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'gcontacts',
+    display_name: 'Google Contacts',
+    auth_type: 'oauth',
+    category: 'pim',
+    icon: 'Users',
+    color: 'text-blue-400',
+    description: 'People and contact info',
+    unitLabel: 'contacts',
+    steps: [
+      {
+        label: 'Enable People API and create OAuth client credentials, then paste Client ID / Secret.',
+        url: 'https://console.cloud.google.com/apis/library/people.googleapis.com',
+        urlLabel: 'Enable People API',
+      },
+    ],
+    inputFields: [
+      { name: 'email', placeholder: 'Client ID', type: 'text' },
+      { name: 'password', placeholder: 'Client Secret', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'apple_notes',
+    display_name: 'Apple Notes',
+    auth_type: 'local',
+    category: 'documents',
+    icon: 'FileText',
+    color: 'text-yellow-400',
+    description: 'macOS Notes app',
+    unitLabel: 'notes',
+    steps: [
+      { label: 'On macOS, grant Full Disk Access to Terminal (or OpenJarvis). Apple Notes is detected automatically.' },
+    ],
+  },
+  {
+    connector_id: 'apple_contacts',
+    display_name: 'Apple Contacts',
+    auth_type: 'local',
+    category: 'pim',
+    icon: 'Users',
+    color: 'text-orange-400',
+    description: 'macOS Contacts app',
+    unitLabel: 'contacts',
+    steps: [
+      { label: 'On macOS, grant Full Disk Access to Terminal (or OpenJarvis). Apple Contacts is detected automatically.' },
+    ],
+  },
+  {
+    connector_id: 'outlook',
+    display_name: 'Outlook',
+    auth_type: 'oauth',
+    category: 'communication',
+    icon: 'Mail',
+    color: 'text-blue-400',
+    description: 'Microsoft email',
+    unitLabel: 'emails',
+    steps: [
+      {
+        label: 'Use an app password or OAuth credentials for your Microsoft account.',
+        url: 'https://account.microsoft.com/security',
+        urlLabel: 'Microsoft Security',
+      },
+    ],
+    inputFields: [
+      { name: 'email', placeholder: 'you@outlook.com', type: 'text' },
+      { name: 'password', placeholder: 'App password', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'dropbox',
+    display_name: 'Dropbox',
+    auth_type: 'oauth',
+    category: 'documents',
+    icon: 'FolderOpen',
+    color: 'text-blue-300',
+    description: 'Files and folders',
+    unitLabel: 'files',
+    steps: [
+      {
+        label: 'Create a Dropbox app, generate an access token, and paste it below.',
+        url: 'https://www.dropbox.com/developers/apps',
+        urlLabel: 'Dropbox App Console',
+      },
+    ],
+    inputFields: [
+      { name: 'token', placeholder: 'Dropbox access token', type: 'password' },
+    ],
+  },
+  {
+    connector_id: 'whatsapp',
+    display_name: 'WhatsApp',
+    auth_type: 'oauth',
+    category: 'communication',
+    icon: 'MessageSquare',
+    color: 'text-green-500',
+    description: 'WhatsApp Business messages',
+    unitLabel: 'messages',
+    steps: [
+      {
+        label: 'Paste Phone Number ID and Access Token separated by a colon (e.g. 123456789:EAABx...).',
+      },
+    ],
+    inputFields: [
+      { name: 'token', placeholder: 'Phone Number ID:Access Token', type: 'password' },
     ],
   },
   {

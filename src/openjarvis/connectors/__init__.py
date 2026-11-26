@@ -134,6 +134,16 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.connectors.github  # noqa: F401
+except ImportError:
+    pass
+
+try:
+    import openjarvis.connectors.metatrader5  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.connectors.hackernews  # noqa: F401
 except ImportError:
     pass

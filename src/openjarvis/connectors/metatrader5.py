@@ -1,10 +1,7 @@
 """MetaTrader 5 connector — account, open positions, and recent deals.
 
 Requires the official ``MetaTrader5`` Python package and a running MT5
-terminal on **Windows**. On other platforms the connector reports as
-disconnected with a clear error message.
-
-Credentials / path are stored at ``~/.openjarvis/connectors/metatrader5.json``.
+terminal on **Windows**.
 """
 
 from __future__ import annotations
@@ -13,7 +10,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, Optional
 
 from openjarvis.connectors._stubs import BaseConnector, Document, SyncStatus
 from openjarvis.core.config import DEFAULT_CONFIG_DIR
@@ -39,7 +36,8 @@ class MetaTrader5Connector(BaseConnector):
 
     connector_id = "metatrader5"
     display_name = "MetaTrader 5"
-    auth_type = "local"
+    # oauth auth_type so pasted path/token hits handle_callback in the router
+    auth_type = "oauth"
 
     def __init__(self, *, config_path: str = _DEFAULT_CONFIG_PATH) -> None:
         self._config_path = Path(config_path)
@@ -60,28 +58,26 @@ class MetaTrader5Connector(BaseConnector):
         secure_write_json(self._config_path, data)
 
     def set_token(self, token: str) -> None:
-        """Accept optional terminal path via the token field (UI path input)."""
+        """Optional terminal path; empty uses the default MT5 install."""
         path = (token or "").strip()
         cfg = self._load_config()
         if path:
             cfg["terminal_path"] = path
         cfg["enabled"] = True
         self._save_config(cfg)
-        # Validate by attempting initialize when MT5 is available.
         if not self.is_connected():
             err = self._last_error or (
                 "MetaTrader5 package not installed or terminal not reachable. "
-                "On Windows: pip install MetaTrader5 and open the MT5 terminal."
+                "On Windows: uv pip install MetaTrader5 and open the MT5 terminal."
             )
             raise RuntimeError(err)
 
+    def handle_callback(self, code: str) -> None:
+        self.set_token(code or "")
+
     def configure(self, **kwargs: Any) -> None:
-        """Optional configure(path=...) used by some UI paths."""
         path = kwargs.get("path") or kwargs.get("terminal_path") or ""
-        if path:
-            self.set_token(str(path))
-        else:
-            self.set_token("")
+        self.set_token(str(path) if path else "")
 
     def _initialize(self):
         mt5 = _try_import_mt5()
@@ -148,7 +144,6 @@ class MetaTrader5Connector(BaseConnector):
         try:
             account = mt5.account_info()
             if account is not None:
-                # account_info is a named tuple-like object
                 fields = (
                     f"Login: {getattr(account, 'login', '')}\n"
                     f"Server: {getattr(account, 'server', '')}\n"
@@ -162,7 +157,7 @@ class MetaTrader5Connector(BaseConnector):
                     f"Profit: {getattr(account, 'profit', 0)}"
                 )
                 yield Document(
-                    doc_id=f"mt5:account:{getattr(account, 'login', 'unknown')}",
+                    doc_id=f"mt5:account:{getattr(account, 'login', '')}",
                     source="metatrader5",
                     doc_type="account",
                     content=fields,
@@ -213,14 +208,12 @@ class MetaTrader5Connector(BaseConnector):
                     )
                     count += 1
 
-            # Recent deals (last 14 days or since)
             date_to = datetime.now()
             date_from = since.replace(tzinfo=None) if since else (
                 date_to - timedelta(days=14)
             )
             deals = mt5.history_deals_get(date_from, date_to)
             if deals:
-                # Cap to avoid huge history dumps
                 for deal in list(deals)[-100:]:
                     ticket = getattr(deal, "ticket", 0)
                     symbol = getattr(deal, "symbol", "") or "(balance)"
@@ -233,8 +226,11 @@ class MetaTrader5Connector(BaseConnector):
                     ts = now
                     if time_msc:
                         try:
-                            # time is seconds; time_msc is ms
-                            sec = time_msc / 1000.0 if time_msc > 10_000_000_000 else float(time_msc)
+                            sec = (
+                                time_msc / 1000.0
+                                if time_msc > 10_000_000_000
+                                else float(time_msc)
+                            )
                             ts = datetime.fromtimestamp(sec, tz=timezone.utc)
                         except (OSError, OverflowError, ValueError):
                             pass

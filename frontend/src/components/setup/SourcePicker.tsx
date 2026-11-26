@@ -10,12 +10,11 @@ import {
   Calendar,
   Users,
   CheckCircle2,
+  Code,
+  Activity,
+  FileUp,
 } from 'lucide-react';
-import { SOURCE_CATALOG, type ConnectorMeta, type SourceCard } from '../../types/connectors';
-
-// ---------------------------------------------------------------------------
-// Icon map
-// ---------------------------------------------------------------------------
+import { SOURCE_CATALOG, type ConnectorMeta } from '../../types/connectors';
 
 const ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
   Mail,
@@ -27,25 +26,23 @@ const ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: 
   Mic,
   Calendar,
   Users,
+  Code,
+  Activity,
+  FileUp,
 };
 
-// ---------------------------------------------------------------------------
-// CategorySection
-// ---------------------------------------------------------------------------
-
 function CategorySection({
-  category,
   label,
   cards,
   selected,
   onToggle,
 }: {
-  category: string;
   label: string;
   cards: ConnectorMeta[];
   selected: Set<string>;
   onToggle: (id: string) => void;
 }) {
+  if (cards.length === 0) return null;
   return (
     <div className="mb-6">
       <h3 className="text-xs font-semibold uppercase tracking-wider mb-3"
@@ -105,14 +102,11 @@ function CategorySection({
   );
 }
 
-// ---------------------------------------------------------------------------
-// SourcePicker
-// ---------------------------------------------------------------------------
-
-const CATEGORIES: { key: 'communication' | 'documents' | 'pim'; label: string }[] = [
+const CATEGORIES: { key: 'communication' | 'documents' | 'pim' | 'other'; label: string }[] = [
   { key: 'communication', label: 'Communication' },
   { key: 'documents', label: 'Documents' },
   { key: 'pim', label: 'Personal Info' },
+  { key: 'other', label: 'Other' },
 ];
 
 export function SourcePicker({ onContinue }: { onContinue: (selectedIds: string[]) => void }) {
@@ -132,7 +126,6 @@ export function SourcePicker({ onContinue }: { onContinue: (selectedIds: string[
 
   return (
     <div className="flex flex-col h-full">
-      {/* Header */}
       <div className="mb-6">
         <h2 className="text-xl font-bold mb-1" style={{ color: 'var(--color-text)' }}>
           Connect your sources
@@ -142,12 +135,10 @@ export function SourcePicker({ onContinue }: { onContinue: (selectedIds: string[
         </p>
       </div>
 
-      {/* Cards by category */}
       <div className="flex-1 overflow-y-auto">
         {CATEGORIES.map(({ key, label }) => (
           <CategorySection
             key={key}
-            category={key}
             label={label}
             cards={SOURCE_CATALOG.filter((s) => s.category === key)}
             selected={selected}
@@ -156,7 +147,6 @@ export function SourcePicker({ onContinue }: { onContinue: (selectedIds: string[
         ))}
       </div>
 
-      {/* Footer */}
       <div className="pt-4 border-t" style={{ borderColor: 'var(--color-border)' }}>
         <button
           onClick={() => onContinue(Array.from(selected))}

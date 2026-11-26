@@ -1,5 +1,6 @@
 import { apiFetch, getBase } from './api';
 import type { ConnectorInfo, SyncStatus, ConnectRequest, ConnectResponse } from '../types/connectors';
+import { SOURCE_CATALOG } from '../types/connectors';
 
 // ---------------------------------------------------------------------------
 // Connectors API
@@ -12,10 +13,32 @@ import type { ConnectorInfo, SyncStatus, ConnectRequest, ConnectResponse } from 
 // missed when that fix landed.
 
 export async function listConnectors(): Promise<ConnectorInfo[]> {
-  const res = await apiFetch('/v1/connectors');
-  if (!res.ok) throw new Error(`Failed to list connectors: ${res.status}`);
-  const data = await res.json();
-  return data.connectors || [];
+  let fromApi: ConnectorInfo[] = [];
+  try {
+    const res = await apiFetch('/v1/connectors');
+    if (res.ok) {
+      const data = await res.json();
+      // Backend returns a bare array; older shapes used { connectors: [...] }.
+      fromApi = Array.isArray(data) ? data : (data.connectors || []);
+    }
+  } catch {
+    // Fall through to catalog merge below.
+  }
+
+  // Always merge SOURCE_CATALOG so every catalogued source stays visible even
+  // if the backend registry is incomplete or a connector fails to load.
+  const seen = new Set(fromApi.map((c) => c.connector_id));
+  const fromCatalog: ConnectorInfo[] = SOURCE_CATALOG
+    .filter((s) => s.connector_id !== 'upload' && !seen.has(s.connector_id))
+    .map((s) => ({
+      connector_id: s.connector_id,
+      display_name: s.display_name,
+      auth_type: s.auth_type,
+      connected: false,
+      chunks: 0,
+    }));
+
+  return [...fromApi, ...fromCatalog];
 }
 
 export async function getConnector(id: string): Promise<ConnectorInfo> {

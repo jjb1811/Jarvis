@@ -51,16 +51,16 @@ export function pickReplyOpener(userMessage: string, deepResearch = false): stri
     ]);
   }
 
-  if (\b(search|look up|find out|what'?s the latest|news about)\b/.test(q)) {
+  if (/\b(search|look up|find out|what'?s the latest|news about)\b/.test(q)) {
     return pick(SEARCH);
   }
-  if (\b(code|function|bug|error|debug|implement|refactor|typescript|python)\b/.test(q)) {
+  if (/\b(code|function|bug|error|debug|implement|refactor|typescript|python)\b/.test(q)) {
     return pick(CODE);
   }
-  if (\b(explain|how does|what is|what are|why does|walk me through)\b/.test(q)) {
+  if (/\b(explain|how does|what is|what are|why does|walk me through)\b/.test(q)) {
     return pick(EXPLAIN);
   }
-  if (\b(please|can you|could you|set up|configure|fix|write|create|make)\b/.test(q)) {
+  if (/\b(please|can you|could you|set up|configure|fix|write|create|make)\b/.test(q)) {
     return pick(ACTION);
   }
 

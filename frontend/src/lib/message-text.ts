@@ -8,6 +8,44 @@ export function stripThinkTags(text: string): string {
 }
 
 /**
+ * First complete sentence suitable for early TTS while the rest streams.
+ * Returns null until a sentence boundary (or a long clause) is available.
+ */
+export function extractFirstSpeakableSentence(text: string): string | null {
+  const cleaned = toSpeakableText(text);
+  if (!cleaned) return null;
+
+  const match = cleaned.match(/^(.+?[.!?])(\s|$)/);
+  if (match && match[1].length >= 12) {
+    return match[1].trim();
+  }
+
+  // Long clause without terminal punctuation yet — start speaking after ~12 words
+  const words = cleaned.split(/\s+/);
+  if (words.length >= 12) {
+    return words.slice(0, 12).join(' ').replace(/[,:;]?$/, '') + '.';
+  }
+
+  return null;
+}
+
+/** Remainder of speakable text after an already-spoken lead sentence. */
+export function speakableRemainder(fullText: string, alreadySpoken: string): string {
+  const full = toSpeakableText(fullText);
+  const lead = alreadySpoken.trim();
+  if (!lead) return full;
+  if (full.startsWith(lead)) {
+    return full.slice(lead.length).replace(/^[\s.]+/, '').trim();
+  }
+  // Fuzzy: drop first sentence of full if it roughly matches lead
+  const first = extractFirstSpeakableSentence(full);
+  if (first && full.startsWith(first)) {
+    return full.slice(first.length).replace(/^[\s.]+/, '').trim();
+  }
+  return full;
+}
+
+/**
  * Turn a (usually markdown) answer into text that sounds right when read aloud: no emphasis
  * markers, heading hashes, list bullets, link syntax, bare URLs or emoji, code blocks replaced
  * by a short note, and a pause after lines that lack final punctuation.
@@ -27,7 +65,6 @@ export function toSpeakableText(text: string): string {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  // Only separate multiple lines; a single line is spoken as written.
   const sentences =
     lines.length > 1 ? lines.map((l) => (/[.!?:;]$/.test(l) ? l : `${l}.`)) : lines;
   return sentences.join(' ').replace(/\s{2,}/g, ' ').trim();

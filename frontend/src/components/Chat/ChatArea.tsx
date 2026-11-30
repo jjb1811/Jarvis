@@ -5,7 +5,11 @@ import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
-import { stripThinkTags } from '../../lib/message-text';
+import {
+  stripThinkTags,
+  extractFirstSpeakableSentence,
+  speakableRemainder,
+} from '../../lib/message-text';
 import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
 
@@ -32,10 +36,46 @@ export function ChatArea() {
   const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
   const voiceAutoplay = useAppStore((s) => s.settings.voiceAutoplay);
 
+  // Streaming TTS: first sentence id → spoken lead text
+  const leadSpokenRef = useRef<{ messageId: string; lead: string } | null>(null);
+
   useEffect(() => {
     if (!voiceOutputEnabled) return;
     useTtsStore.getState().ensureHealth();
   }, [voiceOutputEnabled]);
+
+  // Speak first complete sentence as soon as it streams in
+  useEffect(() => {
+    if (!voiceOutputEnabled || !voiceAutoplay) return;
+    if (!isCurrentChatStreaming) return;
+
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== 'assistant') return;
+
+    const content = streamState.content || last.content || '';
+    const lead = extractFirstSpeakableSentence(content);
+    if (!lead) return;
+
+    const prev = leadSpokenRef.current;
+    if (prev && prev.messageId === last.id) return;
+
+    leadSpokenRef.current = { messageId: last.id, lead };
+    void useTtsStore.getState().ensureHealth().then(() => {
+      const tts = useTtsStore.getState();
+      const app = useAppStore.getState();
+      if (!app.settings.voiceOutputEnabled || !app.settings.voiceAutoplay) return;
+      if (tts.available !== true) return;
+      // Don't interrupt if already speaking this lead
+      if (tts.speakingId === `${last.id}:lead`) return;
+      void tts.speak(`${last.id}:lead`, lead);
+    });
+  }, [
+    isCurrentChatStreaming,
+    streamState.content,
+    messages,
+    voiceOutputEnabled,
+    voiceAutoplay,
+  ]);
 
   const streamingConversationRef = useRef<string | null>(null);
   useEffect(() => {
@@ -56,6 +96,11 @@ export function ChatArea() {
 
     const completedConversationId = activeId;
     const completedMessageId = last.id;
+    const leadInfo =
+      leadSpokenRef.current?.messageId === completedMessageId
+        ? leadSpokenRef.current
+        : null;
+
     void tts.ensureHealth().then(() => {
       const app = useAppStore.getState();
       const currentTts = useTtsStore.getState();
@@ -67,7 +112,28 @@ export function ChatArea() {
 
       const text = stripThinkTags(currentLast.content);
       if (!text) return;
+
       currentTts.markAutoSpoken(completedMessageId);
+
+      if (leadInfo?.lead) {
+        const rest = speakableRemainder(text, leadInfo.lead);
+        if (rest) {
+          // Wait for lead to finish if still speaking, else speak remainder
+          const tryRest = () => {
+            const st = useTtsStore.getState();
+            if (st.state === 'speaking' || st.state === 'loading') {
+              window.setTimeout(tryRest, 400);
+              return;
+            }
+            void st.speak(`${completedMessageId}:rest`, rest);
+          };
+          tryRest();
+          return;
+        }
+        // Lead was the whole answer
+        return;
+      }
+
       void currentTts.speak(completedMessageId, text);
     });
   }, [activeId, messages, streamState.isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
@@ -86,12 +152,13 @@ export function ChatArea() {
   useEffect(() => {
     if (isCurrentChatStreaming && !wasStreaming.current) {
       shouldAutoScroll.current = true;
+      leadSpokenRef.current = null;
     }
     wasStreaming.current = isCurrentChatStreaming;
     if (shouldAutoScroll.current && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages, currentStreamContent, isCurrentChatStreaming]);
+  }, [messages, currentStreamContent, isCurrentChatStreaming, streamState.phase]);
 
   const handleScroll = () => {
     if (!listRef.current) return;
@@ -109,9 +176,14 @@ export function ChatArea() {
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
+  // Show phase dots when waiting for first tokens OR when a tool is running mid-stream
+  const showPhase =
+    isCurrentChatStreaming &&
+    !!streamState.phase &&
+    (streamState.content === '' || /still working|calling |searching|thinking/i.test(streamState.phase));
+
   return (
     <div className="flex flex-col h-full">
-      {/* Header */}
       <div
         className="flex items-center justify-between px-4 py-2.5 shrink-0"
         style={{ borderBottom: '1px solid var(--color-border-subtle)' }}
@@ -132,7 +204,6 @@ export function ChatArea() {
         </button>
       </div>
 
-      {/* Data sources banner */}
       {hasConnectedSources === false && !bannerDismissed && (
         <div
           className="mx-3 mt-2 mb-1 flex items-center gap-2 px-3 py-2 rounded-lg text-xs shrink-0"
@@ -162,7 +233,6 @@ export function ChatArea() {
         </div>
       )}
 
-      {/* Messages */}
       <div
         ref={listRef}
         onScroll={handleScroll}
@@ -222,16 +292,11 @@ export function ChatArea() {
                 />
               );
             })}
-            {(() => {
-              if (!isCurrentChatStreaming || streamState.content !== '') return null;
-              const last = messages[messages.length - 1];
-              if (last?.role === 'assistant' && last.isResearch) return null;
-              return (
-                <div className="flex justify-start mb-3">
-                  <StreamingDots phase={streamState.phase} />
-                </div>
-              );
-            })()}
+            {showPhase && (
+              <div className="flex justify-start mb-3">
+                <StreamingDots phase={streamState.phase} />
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -118,6 +118,11 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.tools.github_repo_tool  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.tools.db_query  # noqa: F401
 except ImportError:
     pass

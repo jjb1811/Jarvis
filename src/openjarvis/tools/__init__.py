@@ -123,6 +123,11 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.tools.coding_tools  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.tools.db_query  # noqa: F401
 except ImportError:
     pass

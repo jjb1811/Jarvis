@@ -47,7 +47,6 @@ def _parse_repo(spec: str) -> tuple[str, str]:
         return m.group(1), m.group(2)
 
     if s.startswith("git@"):
-        # git@github.com:owner/repo.git
         part = s.split(":", 1)[-1]
         owner, repo = part.split("/", 1)
         return owner, repo.removesuffix(".git")
@@ -100,8 +99,8 @@ class GitHubOpenRepoTool(BaseTool):
                 "Open a GitHub repository for reading and editing. "
                 "Clones it under ~/.openjarvis/repos/ if needed, or pulls "
                 "latest if it already exists. Returns the local path — "
-                "then use file_read, file_write, apply_patch, git_status, "
-                "git_diff, git_commit, and git_push on that path. "
+                "then call repo_context, file_read, apply_patch, "
+                "verify_code_change, git_commit, git_push. "
                 "Accepts owner/repo or a GitHub URL. Uses the connected "
                 "GitHub token for private repos when available."
             ),
@@ -151,7 +150,6 @@ class GitHubOpenRepoTool(BaseTool):
 
         try:
             if dest.exists() and (dest / ".git").is_dir():
-                # Update existing clone
                 fetch = _run(["git", "fetch", "--all", "--prune"], cwd=dest)
                 if fetch.returncode != 0:
                     return ToolResult(
@@ -162,7 +160,6 @@ class GitHubOpenRepoTool(BaseTool):
                 if branch:
                     co = _run(["git", "checkout", branch], cwd=dest)
                     if co.returncode != 0:
-                        # try create tracking branch
                         co = _run(
                             ["git", "checkout", "-B", branch, f"origin/{branch}"],
                             cwd=dest,
@@ -193,7 +190,6 @@ class GitHubOpenRepoTool(BaseTool):
                     ]
                 clone = _run(cmd, timeout=600)
                 if clone.returncode != 0:
-                    # Scrub token from error text if present
                     err = (clone.stderr or clone.stdout or "clone failed").replace(
                         token or "", "***"
                     )
@@ -205,7 +201,6 @@ class GitHubOpenRepoTool(BaseTool):
                 action = "cloned"
                 extra = ""
 
-            # Remove embedded token from remote URL for safety on disk
             if token:
                 _run(
                     [
@@ -217,8 +212,6 @@ class GitHubOpenRepoTool(BaseTool):
                     ],
                     cwd=dest,
                 )
-                # Store credential helper via insteadOf is complex; for push we
-                # re-inject token in git_push / github_push_repo.
 
             head = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=dest)
             sha = _run(["git", "rev-parse", "--short", "HEAD"], cwd=dest)
@@ -230,11 +223,12 @@ class GitHubOpenRepoTool(BaseTool):
                 f"Local path: {dest}",
                 f"Branch: {branch_name} @ {short_sha}",
                 "",
-                "Next steps for editing:",
-                f"  • file_read / file_write / apply_patch with paths under {dest}",
-                f"  • git_status / git_diff with repo_path={dest}",
-                f"  • git_commit with repo_path={dest}",
-                f"  • git_push with repo_path={dest} (uses GitHub connector token)",
+                "Suggested coding workflow:",
+                f"  1. repo_context repo_path={dest}",
+                f"  2. file_read paths under {dest}",
+                "  3. apply_patch or file_write (minimal diffs preferred)",
+                f"  4. verify_code_change repo_path={dest}",
+                f"  5. git_commit / git_push with repo_path={dest} when asked",
             ]
             if extra:
                 lines.append("")

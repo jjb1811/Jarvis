@@ -5,11 +5,7 @@ import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
-import {
-  stripThinkTags,
-  extractFirstSpeakableSentence,
-  speakableRemainder,
-} from '../../lib/message-text';
+import { stripThinkTags } from '../../lib/message-text';
 import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
 
@@ -36,47 +32,12 @@ export function ChatArea() {
   const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
   const voiceAutoplay = useAppStore((s) => s.settings.voiceAutoplay);
 
-  // Streaming TTS: first sentence id → spoken lead text
-  const leadSpokenRef = useRef<{ messageId: string; lead: string } | null>(null);
-
   useEffect(() => {
     if (!voiceOutputEnabled) return;
     useTtsStore.getState().ensureHealth();
   }, [voiceOutputEnabled]);
 
-  // Speak first complete sentence as soon as it streams in
-  useEffect(() => {
-    if (!voiceOutputEnabled || !voiceAutoplay) return;
-    if (!isCurrentChatStreaming) return;
-
-    const last = messages[messages.length - 1];
-    if (!last || last.role !== 'assistant') return;
-
-    const content = streamState.content || last.content || '';
-    const lead = extractFirstSpeakableSentence(content);
-    if (!lead) return;
-
-    const prev = leadSpokenRef.current;
-    if (prev && prev.messageId === last.id) return;
-
-    leadSpokenRef.current = { messageId: last.id, lead };
-    void useTtsStore.getState().ensureHealth().then(() => {
-      const tts = useTtsStore.getState();
-      const app = useAppStore.getState();
-      if (!app.settings.voiceOutputEnabled || !app.settings.voiceAutoplay) return;
-      if (tts.available !== true) return;
-      // Don't interrupt if already speaking this lead
-      if (tts.speakingId === `${last.id}:lead`) return;
-      void tts.speak(`${last.id}:lead`, lead);
-    });
-  }, [
-    isCurrentChatStreaming,
-    streamState.content,
-    messages,
-    voiceOutputEnabled,
-    voiceAutoplay,
-  ]);
-
+  // Speak the full finished reply in one continuous audio pass (no lead/rest split).
   const streamingConversationRef = useRef<string | null>(null);
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -96,10 +57,6 @@ export function ChatArea() {
 
     const completedConversationId = activeId;
     const completedMessageId = last.id;
-    const leadInfo =
-      leadSpokenRef.current?.messageId === completedMessageId
-        ? leadSpokenRef.current
-        : null;
 
     void tts.ensureHealth().then(() => {
       const app = useAppStore.getState();
@@ -114,26 +71,6 @@ export function ChatArea() {
       if (!text) return;
 
       currentTts.markAutoSpoken(completedMessageId);
-
-      if (leadInfo?.lead) {
-        const rest = speakableRemainder(text, leadInfo.lead);
-        if (rest) {
-          // Wait for lead to finish if still speaking, else speak remainder
-          const tryRest = () => {
-            const st = useTtsStore.getState();
-            if (st.state === 'speaking' || st.state === 'loading') {
-              window.setTimeout(tryRest, 400);
-              return;
-            }
-            void st.speak(`${completedMessageId}:rest`, rest);
-          };
-          tryRest();
-          return;
-        }
-        // Lead was the whole answer
-        return;
-      }
-
       void currentTts.speak(completedMessageId, text);
     });
   }, [activeId, messages, streamState.isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
@@ -152,7 +89,6 @@ export function ChatArea() {
   useEffect(() => {
     if (isCurrentChatStreaming && !wasStreaming.current) {
       shouldAutoScroll.current = true;
-      leadSpokenRef.current = null;
     }
     wasStreaming.current = isCurrentChatStreaming;
     if (shouldAutoScroll.current && listRef.current) {
@@ -176,7 +112,6 @@ export function ChatArea() {
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
-  // Show phase dots when waiting for first tokens OR when a tool is running mid-stream
   const showPhase =
     isCurrentChatStreaming &&
     !!streamState.phase &&
@@ -233,11 +168,7 @@ export function ChatArea() {
         </div>
       )}
 
-      <div
-        ref={listRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto"
-      >
+      <div ref={listRef} onScroll={handleScroll} className="flex-1 overflow-y-auto">
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center h-full px-4 text-center">
             <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--color-text)' }}>

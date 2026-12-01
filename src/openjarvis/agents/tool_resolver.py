@@ -30,6 +30,14 @@ _MEMORY_TOOLS = frozenset(
     {"retrieval", "memory_store", "memory_search", "memory_index", "memory_retrieve"}
 )
 _CHANNEL_TOOLS = frozenset({"channel_send", "channel_list", "channel_status"})
+_KNOWLEDGE_TOOLS = frozenset(
+    {
+        "knowledge_search",
+        "connector_search",
+        "knowledge_sql",
+        "scan_chunks",
+    }
+)
 
 
 class _SpecOverrideTool:
@@ -130,8 +138,6 @@ class ResolvedAgentTools:
     _finalizer: weakref.finalize = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        # This fallback covers exceptions anywhere after resolution, including
-        # before an executor/response installs its normal explicit cleanup.
         self._finalizer = weakref.finalize(
             self,
             _close_resources,
@@ -159,8 +165,6 @@ class ResolvedAgentTools:
         return specs
 
     def close(self) -> None:
-        """Close request-local resources without touching shared MCP clients."""
-
         if self._closed:
             return
         self._closed = True
@@ -174,8 +178,6 @@ class ResolvedAgentTools:
 
 
 def ensure_registries_populated() -> None:
-    """Populate tool/channel registries, including after tests clear them."""
-
     from openjarvis.core.registry import ChannelRegistry, ToolRegistry
 
     try:
@@ -257,6 +259,32 @@ def instantiate_registered_tool(
         return tool_cls(channel=channel_backend)
     if name == "llm":
         return tool_cls(engine=engine, model=model)
+
+    # Knowledge / connector search tools need a live KnowledgeStore
+    if name in _KNOWLEDGE_TOOLS:
+        try:
+            from openjarvis.connectors.store import KnowledgeStore
+
+            store = KnowledgeStore()
+            if name == "knowledge_search":
+                try:
+                    from openjarvis.connectors.retriever import TwoStageRetriever
+
+                    retriever = TwoStageRetriever(store)
+                    return tool_cls(store=store, retriever=retriever)
+                except Exception:
+                    return tool_cls(store=store)
+            if name == "connector_search":
+                return tool_cls(store=store)
+            if name in {"knowledge_sql", "scan_chunks"}:
+                try:
+                    return tool_cls(store=store, engine=engine, model=model)
+                except TypeError:
+                    return tool_cls(store=store)
+        except Exception as exc:
+            logger.warning("Could not open KnowledgeStore for tool %s: %s", name, exc)
+            return tool_cls()
+
     from openjarvis.tools._paths import file_tool_kwargs
 
     return tool_cls(**file_tool_kwargs(name, app_config))
@@ -267,8 +295,6 @@ def build_deep_research_tools(
     model: str,
     knowledge_db_path: str | Path | None = None,
 ) -> list[Any]:
-    """Construct the live knowledge tools granted to ``deep_research``."""
-
     if not knowledge_db_path:
         from openjarvis.core.config import DEFAULT_CONFIG_DIR
 
@@ -324,14 +350,6 @@ def resolve_agent_tools(
     knowledge_db_path: str | Path | None = None,
     app_config: Any = None,
 ) -> ResolvedAgentTools:
-    """Resolve the effective live toolkit for a managed agent.
-
-    Resolution is stable and first-wins: agent-type grants take precedence
-    over configured registry tools, which take precedence over MCP adapters.
-    ``config["mcp_tools"] = false`` excludes MCP adapters from this agent;
-    process-wide runtimes may still own connections used by other agents.
-    """
-
     ensure_registries_populated()
     from openjarvis.core.registry import ChannelRegistry, ToolRegistry
 
@@ -471,8 +489,6 @@ def resolve_agent_tools(
 
 
 def resolve_tool_specs(tool_config: Any) -> list[dict[str, Any]]:
-    """Compatibility view for callers that only need configured specs."""
-
     specs: list[dict[str, Any]] = []
     seen: set[str] = set()
     for entry in _normalized_tool_config(tool_config):

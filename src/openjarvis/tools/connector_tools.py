@@ -1,28 +1,21 @@
-"""Tools so agents can actually use connected data sources (Gmail, GitHub, …)."""
+"""Tools so agents can sync and search connected data sources (Gmail, GitHub, …)."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
-
-def _get_store():
-    try:
-        from openjarvis.connectors.store import KnowledgeStore
-
-        return KnowledgeStore()
-    except Exception:
-        return None
+logger = logging.getLogger(__name__)
 
 
 def _get_connector(connector_id: str):
     try:
         from openjarvis.core.registry import ConnectorRegistry
 
-        # Ensure connectors package is imported
         import openjarvis.connectors  # noqa: F401
 
         cls = ConnectorRegistry.get(connector_id)
@@ -30,13 +23,18 @@ def _get_connector(connector_id: str):
             return None
         return cls()
     except Exception:
+        logger.debug("connector load failed for %s", connector_id, exc_info=True)
         return None
+
+
+def _open_store():
+    from openjarvis.connectors.store import KnowledgeStore
+
+    return KnowledgeStore()
 
 
 @ToolRegistry.register("connector_sync_status")
 class ConnectorSyncStatusTool(BaseTool):
-    """Report connection + last sync status for data sources."""
-
     tool_id = "connector_sync_status"
 
     @property
@@ -44,19 +42,16 @@ class ConnectorSyncStatusTool(BaseTool):
         return ToolSpec(
             name="connector_sync_status",
             description=(
-                "Check whether Gmail, GitHub, or other data sources are connected "
-                "and whether their data has been synced into searchable knowledge. "
-                "Use this when the user asks about email or GitHub and results are empty."
+                "Check Gmail, GitHub, and other data sources: connected or not, "
+                "and how many knowledge chunks are indexed. Use when email/GitHub "
+                "answers seem empty."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "connector_id": {
                         "type": "string",
-                        "description": (
-                            "Optional id: gmail, github, etc. "
-                            "Omit to list common connectors."
-                        ),
+                        "description": "Optional id (gmail, github). Omit for a short list.",
                     },
                 },
                 "required": [],
@@ -66,40 +61,64 @@ class ConnectorSyncStatusTool(BaseTool):
 
     def execute(self, **params: Any) -> ToolResult:
         ids = params.get("connector_id")
-        if ids:
-            targets = [str(ids).strip()]
-        else:
-            targets = ["gmail", "github", "gcalendar", "gdrive", "slack", "notion"]
+        targets = [str(ids).strip()] if ids else ["gmail", "github", "gcalendar", "gdrive"]
 
         lines: list[str] = []
-        for cid in targets:
-            conn = _get_connector(cid)
-            if conn is None:
-                lines.append(f"{cid}: not available in this build")
-                continue
-            try:
-                connected = bool(conn.is_connected())
-            except Exception as exc:
-                lines.append(f"{cid}: error checking connection ({exc})")
-                continue
-            status_extra = ""
-            try:
-                st = conn.sync_status()
-                status_extra = (
-                    f", sync_state={getattr(st, 'state', '?')}, "
-                    f"items={getattr(st, 'items_synced', '?')}, "
-                    f"last={getattr(st, 'last_sync', None)}"
+        try:
+            store = _open_store()
+        except Exception as exc:
+            store = None
+            lines.append(f"(knowledge store unavailable: {exc})")
+
+        try:
+            for cid in targets:
+                conn = _get_connector(cid)
+                if conn is None:
+                    lines.append(f"{cid}: not registered")
+                    continue
+                try:
+                    connected = bool(conn.is_connected())
+                except Exception as exc:
+                    lines.append(f"{cid}: connection check failed ({exc})")
+                    continue
+
+                chunks = "?"
+                if store is not None:
+                    try:
+                        row = store._conn.execute(
+                            "SELECT COUNT(*) FROM knowledge_chunks "
+                            "WHERE source = ? AND deleted_at IS NULL",
+                            (cid,),
+                        ).fetchone()
+                        chunks = row[0] if row else 0
+                    except Exception:
+                        chunks = "?"
+
+                st_extra = ""
+                try:
+                    st = conn.sync_status()
+                    st_extra = (
+                        f", state={getattr(st, 'state', '?')}, "
+                        f"items_synced={getattr(st, 'items_synced', '?')}"
+                    )
+                except Exception:
+                    pass
+
+                lines.append(
+                    f"{cid}: {'connected' if connected else 'NOT connected'}, "
+                    f"indexed_chunks={chunks}{st_extra}"
                 )
-            except Exception:
-                pass
-            lines.append(
-                f"{cid}: {'connected' if connected else 'not connected'}{status_extra}"
-            )
+        finally:
+            if store is not None:
+                try:
+                    store.close()
+                except Exception:
+                    pass
 
         lines.append("")
         lines.append(
-            "Connected only means credentials exist. "
-            "Data is usable after sync — use connector_sync then knowledge_search / connector_search."
+            "If connected but indexed_chunks=0, run connector_sync for that id, "
+            "then connector_search or knowledge_search."
         )
         return ToolResult(
             tool_name="connector_sync_status",
@@ -110,8 +129,6 @@ class ConnectorSyncStatusTool(BaseTool):
 
 @ToolRegistry.register("connector_sync")
 class ConnectorSyncTool(BaseTool):
-    """Pull latest data from a connected source into the knowledge store."""
-
     tool_id = "connector_sync"
 
     @property
@@ -119,16 +136,16 @@ class ConnectorSyncTool(BaseTool):
         return ToolSpec(
             name="connector_sync",
             description=(
-                "Sync a connected data source (e.g. gmail, github) into local "
-                "knowledge so it can be searched. Call this if connector_search "
-                "returns nothing but the source shows connected."
+                "Sync a connected source into local knowledge (same pipeline as "
+                "Data Sources). Use connector_id=gmail or github. Required before "
+                "search if indexed_chunks is 0."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "connector_id": {
                         "type": "string",
-                        "description": "Connector id, e.g. gmail or github.",
+                        "description": "e.g. gmail or github",
                     },
                 },
                 "required": ["connector_id"],
@@ -142,9 +159,10 @@ class ConnectorSyncTool(BaseTool):
         if not cid:
             return ToolResult(
                 tool_name="connector_sync",
-                content="connector_id is required (e.g. gmail, github)",
+                content="connector_id is required (gmail or github)",
                 success=False,
             )
+
         conn = _get_connector(cid)
         if conn is None:
             return ToolResult(
@@ -152,12 +170,14 @@ class ConnectorSyncTool(BaseTool):
                 content=f"Unknown connector: {cid}",
                 success=False,
             )
+
         try:
             if not conn.is_connected():
                 return ToolResult(
                     tool_name="connector_sync",
                     content=(
-                        f"{cid} is not connected. Connect it under Data Sources first."
+                        f"{cid} is not connected. Open Data Sources, connect it, "
+                        "then retry."
                     ),
                     success=False,
                 )
@@ -168,75 +188,80 @@ class ConnectorSyncTool(BaseTool):
                 success=False,
             )
 
-        store = _get_store()
-        count = 0
-        errors: list[str] = []
         try:
-            for doc in conn.sync():
-                count += 1
-                if store is not None:
-                    try:
-                        # Best-effort ingest — store APIs vary by version
-                        if hasattr(store, "upsert_document"):
-                            store.upsert_document(doc)
-                        elif hasattr(store, "add_document"):
-                            store.add_document(doc)
-                        elif hasattr(store, "ingest"):
-                            store.ingest(doc)
-                    except Exception as exc:
-                        if len(errors) < 3:
-                            errors.append(str(exc))
+            from openjarvis.connectors.embeddings import default_embedder
+            from openjarvis.connectors.pipeline import IngestionPipeline
+            from openjarvis.connectors.store import KnowledgeStore
+            from openjarvis.connectors.sync_engine import SyncEngine
+
+            with KnowledgeStore() as store:
+                before = store._conn.execute(
+                    "SELECT COUNT(*) FROM knowledge_chunks "
+                    "WHERE source = ? AND deleted_at IS NULL",
+                    (cid,),
+                ).fetchone()
+                before_n = int(before[0]) if before else 0
+
+                try:
+                    embedder = default_embedder()
+                except Exception:
+                    embedder = None
+
+                with SyncEngine(
+                    pipeline=IngestionPipeline(store=store, embedder=embedder),
+                ) as engine:
+                    engine.sync(conn)
+
+                after = store._conn.execute(
+                    "SELECT COUNT(*) FROM knowledge_chunks "
+                    "WHERE source = ? AND deleted_at IS NULL",
+                    (cid,),
+                ).fetchone()
+                after_n = int(after[0]) if after else 0
+
+            return ToolResult(
+                tool_name="connector_sync",
+                content=(
+                    f"Sync finished for {cid}. "
+                    f"Indexed chunks: {before_n} → {after_n}. "
+                    f"Now use connector_search query=... source={cid}"
+                ),
+                success=True,
+                metadata={"connector_id": cid, "chunks": after_n},
+            )
         except Exception as exc:
+            logger.exception("connector_sync failed for %s", cid)
             return ToolResult(
                 tool_name="connector_sync",
                 content=f"Sync failed for {cid}: {exc}",
                 success=False,
             )
 
-        msg = f"Synced {cid}: {count} documents."
-        if store is None:
-            msg += " (No knowledge store — documents were pulled but not indexed.)"
-        if errors:
-            msg += " Index warnings: " + "; ".join(errors)
-        msg += " Next: connector_search or knowledge_search with source filter."
-        return ToolResult(
-            tool_name="connector_sync",
-            content=msg,
-            success=True,
-            metadata={"connector_id": cid, "count": count},
-        )
-
 
 @ToolRegistry.register("connector_search")
 class ConnectorSearchTool(BaseTool):
-    """Search synced connector data (Gmail, GitHub notifications, etc.)."""
-
     tool_id = "connector_search"
+
+    def __init__(self, store: Any = None) -> None:
+        self._store = store
 
     @property
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="connector_search",
             description=(
-                "Search personal data from connected sources. "
-                "Use source='gmail' for email, source='github' for GitHub "
-                "notifications/issues/PRs. If empty, run connector_sync first."
+                "Search synced personal data. Use source='gmail' or 'github'. "
+                "If empty, run connector_sync first."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "Search text.",
-                    },
+                    "query": {"type": "string", "description": "Search text"},
                     "source": {
                         "type": "string",
-                        "description": "Optional source filter: gmail, github, …",
+                        "description": "gmail | github | …",
                     },
-                    "top_k": {
-                        "type": "integer",
-                        "description": "Max hits (default 8).",
-                    },
+                    "top_k": {"type": "integer", "description": "Max hits (default 8)"},
                 },
                 "required": ["query"],
             },
@@ -254,52 +279,42 @@ class ConnectorSearchTool(BaseTool):
         source = (params.get("source") or "").strip() or None
         top_k = int(params.get("top_k") or 8)
 
-        store = _get_store()
+        owns_store = False
+        store = self._store
         if store is None:
-            return ToolResult(
-                tool_name="connector_search",
-                content="Knowledge store not available.",
-                success=False,
-            )
-
-        try:
-            if hasattr(store, "retrieve"):
-                results = store.retrieve(
-                    query, top_k=top_k, source=source
-                )
-            else:
-                return ToolResult(
-                    tool_name="connector_search",
-                    content="Store does not support retrieve().",
-                    success=False,
-                )
-        except TypeError:
-            # older signature without source=
             try:
-                results = store.retrieve(query, top_k=top_k)
+                store = _open_store()
+                owns_store = True
             except Exception as exc:
                 return ToolResult(
                     tool_name="connector_search",
-                    content=f"Search failed: {exc}",
+                    content=f"Knowledge store unavailable: {exc}",
                     success=False,
                 )
+
+        try:
+            results = store.retrieve(query, top_k=top_k, source=source)
         except Exception as exc:
             return ToolResult(
                 tool_name="connector_search",
                 content=f"Search failed: {exc}",
                 success=False,
             )
+        finally:
+            if owns_store and store is not None:
+                try:
+                    store.close()
+                except Exception:
+                    pass
 
         if not results:
-            hint = (
-                f"No results for {query!r}"
-                + (f" in source={source}" if source else "")
-                + ". If the connector shows Connected, run connector_sync "
-                f"for '{source or 'gmail or github'}' then search again."
-            )
             return ToolResult(
                 tool_name="connector_search",
-                content=hint,
+                content=(
+                    f"No results for {query!r}"
+                    + (f" (source={source})" if source else "")
+                    + ". If the connector is connected, run connector_sync then retry."
+                ),
                 success=True,
                 metadata={"num_results": 0},
             )
@@ -309,11 +324,11 @@ class ConnectorSearchTool(BaseTool):
             meta = getattr(r, "metadata", None) or {}
             if not isinstance(meta, dict):
                 meta = {}
-            title = meta.get("title") or getattr(r, "title", "") or ""
+            title = meta.get("title") or ""
             src = getattr(r, "source", None) or meta.get("source", "")
-            content = getattr(r, "content", None) or str(r)
+            content = getattr(r, "content", "") or ""
             lines.append(f"{i}. [{src}] {title}".strip())
-            lines.append(content[:1500])
+            lines.append(content[:2000])
             lines.append("")
 
         return ToolResult(

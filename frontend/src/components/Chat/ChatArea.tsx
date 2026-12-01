@@ -5,7 +5,11 @@ import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
-import { stripThinkTags } from '../../lib/message-text';
+import {
+  stripThinkTags,
+  extractFirstSpeakableSentence,
+  toSpeakableText,
+} from '../../lib/message-text';
 import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
 
@@ -14,6 +18,32 @@ function getGreeting(): string {
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
+}
+
+/** Pull complete sentences from growing text; returns spoken remainder tracker. */
+function drainSentences(
+  fullSpeakable: string,
+  alreadySpokenChars: number,
+): { chunks: string[]; nextOffset: number } {
+  const rest = fullSpeakable.slice(alreadySpokenChars);
+  if (!rest.trim()) return { chunks: [], nextOffset: alreadySpokenChars };
+
+  const chunks: string[] = [];
+  let offset = 0;
+  // Prefer terminal punctuation; require a bit of length so we don't chirp
+  const re = /[^.!?]*[.!?]+(?:\s+|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(rest)) !== null) {
+    const piece = m[0].trim();
+    if (piece.length >= 8) {
+      chunks.push(piece);
+      offset = m.index + m[0].length;
+    }
+  }
+  return {
+    chunks,
+    nextOffset: alreadySpokenChars + offset,
+  };
 }
 
 export function ChatArea() {
@@ -32,12 +62,49 @@ export function ChatArea() {
   const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
   const voiceAutoplay = useAppStore((s) => s.settings.voiceAutoplay);
 
+  // Progressive TTS: how much of the speakable text has been enqueued
+  const spokenOffsetRef = useRef(0);
+  const streamMsgIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!voiceOutputEnabled) return;
     useTtsStore.getState().ensureHealth();
   }, [voiceOutputEnabled]);
 
-  // Speak the full finished reply in one continuous audio pass (no lead/rest split).
+  // While streaming: enqueue complete sentences as soon as they appear so
+  // synthesis starts before the model finishes (cuts the post-answer gap).
+  useEffect(() => {
+    if (!voiceOutputEnabled || !voiceAutoplay) return;
+    if (!isCurrentChatStreaming) return;
+
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== 'assistant') return;
+
+    if (streamMsgIdRef.current !== last.id) {
+      streamMsgIdRef.current = last.id;
+      spokenOffsetRef.current = 0;
+    }
+
+    const raw = streamState.content || last.content || '';
+    const speakable = toSpeakableText(stripThinkTags(raw));
+    if (!speakable) return;
+
+    const { chunks, nextOffset } = drainSentences(speakable, spokenOffsetRef.current);
+    if (chunks.length === 0) return;
+
+    spokenOffsetRef.current = nextOffset;
+    const tts = useTtsStore.getState();
+    for (const c of chunks) {
+      tts.enqueue(last.id, c);
+    }
+  }, [
+    isCurrentChatStreaming,
+    streamState.content,
+    messages,
+    voiceOutputEnabled,
+    voiceAutoplay,
+  ]);
+
   const streamingConversationRef = useRef<string | null>(null);
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -71,7 +138,25 @@ export function ChatArea() {
       if (!text) return;
 
       currentTts.markAutoSpoken(completedMessageId);
-      void currentTts.speak(completedMessageId, text);
+
+      const speakable = toSpeakableText(text);
+      const remaining = speakable.slice(spokenOffsetRef.current).trim();
+
+      if (remaining) {
+        // If we already streamed some sentences, queue the tail; else one-shot speak
+        if (spokenOffsetRef.current > 0) {
+          currentTts.enqueue(completedMessageId, remaining);
+          currentTts.endQueue(completedMessageId);
+        } else {
+          // Prefer a single continuous synthesis when nothing was pre-queued
+          void currentTts.speak(completedMessageId, speakable);
+        }
+      } else {
+        currentTts.endQueue(completedMessageId);
+      }
+
+      spokenOffsetRef.current = 0;
+      streamMsgIdRef.current = null;
     });
   }, [activeId, messages, streamState.isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
 
@@ -89,6 +174,8 @@ export function ChatArea() {
   useEffect(() => {
     if (isCurrentChatStreaming && !wasStreaming.current) {
       shouldAutoScroll.current = true;
+      spokenOffsetRef.current = 0;
+      streamMsgIdRef.current = null;
     }
     wasStreaming.current = isCurrentChatStreaming;
     if (shouldAutoScroll.current && listRef.current) {

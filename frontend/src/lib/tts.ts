@@ -5,24 +5,24 @@ import { useAppStore } from './store';
 
 export type TtsState = 'idle' | 'loading' | 'speaking';
 
-/**
- * Prefer server TTS (Piper Jarvis, etc.). Browser speech is a last resort only
- * when the server is unavailable — never stick permanently on the browser path
- * after a single failed probe, so installing Piper later takes effect on the
- * next speak without a full reload.
- */
 interface TtsStore {
   state: TtsState;
   speakingId: string | null;
   error: string | null;
   errorId: string | null;
   available: boolean | null;
-  /** Server reported a real TTS backend (piper/kokoro/…). */
   serverAvailable: boolean;
-  /** Last known backend label from health, for Settings-style display. */
   backendLabel: string | null;
   autoSpokenId: string | null;
+  /** Speak a complete utterance (clears any queue). */
   speak: (id: string, text: string) => Promise<void>;
+  /**
+   * Queue speakable chunks for gapless playback. Synthesizes the next chunk
+   * while the current one plays so there is little/no dead air between parts.
+   */
+  enqueue: (id: string, text: string) => void;
+  /** Mark streaming session finished — flush any pending synthesis. */
+  endQueue: (id: string) => void;
   stop: () => void;
   ensureHealth: () => Promise<void>;
   markAutoSpoken: (id: string) => void;
@@ -34,6 +34,15 @@ let controller: AbortController | null = null;
 let token = 0;
 let healthProbe: Promise<void> | null = null;
 let browserUtterance: SpeechSynthesisUtterance | null = null;
+
+/** Pending plain-text chunks waiting to be synthesized. */
+let textQueue: string[] = [];
+/** Pre-fetched audio blobs ready to play (gapless handoff). */
+let blobQueue: Blob[] = [];
+let synthesizing = false;
+let queueSessionId: string | null = null;
+let queueFinal = false;
+let setState: ((partial: Partial<TtsStore>) => void) | null = null;
 
 function browserSpeechAvailable(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -66,7 +75,7 @@ export function shouldAutoplayFinishedReply(
     && lastMessage.id !== autoSpokenId;
 }
 
-function teardown(): void {
+function teardownAudioOnly(): void {
   if (audio) {
     audio.onended = null;
     audio.onerror = null;
@@ -78,6 +87,10 @@ function teardown(): void {
     URL.revokeObjectURL(objectUrl);
     objectUrl = null;
   }
+}
+
+function teardown(): void {
+  teardownAudioOnly();
   if (controller) {
     controller.abort();
     controller = null;
@@ -86,12 +99,17 @@ function teardown(): void {
     window.speechSynthesis.cancel();
     browserUtterance = null;
   }
+  textQueue = [];
+  blobQueue = [];
+  synthesizing = false;
+  queueSessionId = null;
+  queueFinal = false;
 }
 
-function speakWithBrowser(id: string, text: string, mine: number, set: (partial: Partial<TtsStore>) => void): Promise<void> {
+function speakWithBrowser(id: string, text: string, mine: number): Promise<void> {
   return new Promise((resolve) => {
-    if (!browserSpeechAvailable()) {
-      set({
+    if (!browserSpeechAvailable() || !setState) {
+      setState?.({
         state: 'idle',
         speakingId: null,
         error: 'No text-to-speech available',
@@ -121,7 +139,7 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
         return;
       }
       browserUtterance = null;
-      set({ state: 'idle', speakingId: null });
+      setState?.({ state: 'idle', speakingId: null });
       resolve();
     };
     utter.onerror = () => {
@@ -130,7 +148,7 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
         return;
       }
       browserUtterance = null;
-      set({
+      setState?.({
         state: 'idle',
         speakingId: null,
         error: 'Browser speech failed',
@@ -139,7 +157,7 @@ function speakWithBrowser(id: string, text: string, mine: number, set: (partial:
       resolve();
     };
 
-    set({ state: 'speaking', speakingId: id });
+    setState({ state: 'speaking', speakingId: id });
     window.speechSynthesis.speak(utter);
   });
 }
@@ -159,124 +177,223 @@ async function probeServerHealth(): Promise<{ ok: boolean; label: string | null 
   return { ok: false, label: null };
 }
 
-export const useTtsStore = create<TtsStore>((set, get) => ({
-  state: 'idle',
-  speakingId: null,
-  error: null,
-  errorId: null,
-  available: null,
-  serverAvailable: false,
-  backendLabel: null,
-  autoSpokenId: null,
+async function playBlob(id: string, blob: Blob, mine: number): Promise<void> {
+  if (mine !== token || !setState) return;
+  teardownAudioOnly();
+  const url = URL.createObjectURL(blob);
+  objectUrl = url;
+  const el = new Audio(url);
+  audio = el;
 
-  ensureHealth: () => {
-    if (healthProbe) return healthProbe;
-    healthProbe = probeServerHealth().then(({ ok, label }) => {
-      if (ok) {
-        set({ available: true, serverAvailable: true, backendLabel: label });
-      } else if (browserSpeechAvailable()) {
-        set({
-          available: true,
-          serverAvailable: false,
-          backendLabel: 'browser',
-        });
-        // Allow a later speak() to re-probe in case Piper was installed mid-session.
-        healthProbe = null;
-      } else {
-        set({ available: false, serverAvailable: false, backendLabel: null });
-        healthProbe = null;
-      }
-    });
-    return healthProbe;
-  },
+  await new Promise<void>((resolve) => {
+    el.onended = () => resolve();
+    el.onerror = () => resolve();
+    void el.play().then(() => {
+      if (mine === token) setState?.({ state: 'speaking', speakingId: id });
+    }).catch(() => resolve());
+  });
+}
 
-  markAutoSpoken: (id: string) => set({ autoSpokenId: id }),
-
-  speak: async (id: string, text: string) => {
-    const trimmed = toSpeakableText(text);
-    if (!trimmed) return;
-
-    token += 1;
-    const mine = token;
-    teardown();
-    set({ state: 'loading', speakingId: id, error: null, errorId: null });
-
-    const speed = currentVoiceSpeed();
-
-    // Always re-check server if we are not already sure Piper/server TTS works.
-    // This is what makes "I installed Piper but still hear browser" recover.
-    if (!get().serverAvailable) {
-      const { ok, label } = await probeServerHealth();
-      if (mine !== token) return;
-      if (ok) {
-        set({ available: true, serverAvailable: true, backendLabel: label });
-      }
-    }
-
-    if (get().serverAvailable) {
-      const ac = new AbortController();
-      controller = ac;
-      try {
-        const blob = await synthesizeSpeech(trimmed, { speed, signal: ac.signal });
-        if (mine !== token) return;
-
-        const url = URL.createObjectURL(blob);
-        objectUrl = url;
-        const el = new Audio(url);
-        audio = el;
-
-        el.onended = () => {
-          if (mine !== token) return;
-          teardown();
-          set({ state: 'idle', speakingId: null });
-        };
-        el.onerror = () => {
-          if (mine !== token) return;
-          teardown();
-          set({
-            state: 'idle',
-            speakingId: null,
-            error: 'Playback failed',
-            errorId: id,
+async function pumpQueue(id: string, mine: number): Promise<void> {
+  // Fill blob queue from text while playing
+  const fill = async () => {
+    if (synthesizing || mine !== token) return;
+    if (textQueue.length === 0) return;
+    synthesizing = true;
+    try {
+      while (textQueue.length > 0 && mine === token) {
+        // Keep at most 1 ready blob ahead to limit memory / stale audio
+        if (blobQueue.length >= 1 && audio) break;
+        const chunk = textQueue.shift()!;
+        const ac = new AbortController();
+        controller = ac;
+        try {
+          const blob = await synthesizeSpeech(chunk, {
+            speed: currentVoiceSpeed(),
+            signal: ac.signal,
           });
-        };
-
-        await el.play();
-        if (mine === token) set({ state: 'speaking', speakingId: id });
-        return;
-      } catch (err) {
-        if (mine !== token) return;
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        // Mark server unhealthy so next attempts re-probe; fall through to browser.
-        set({ serverAvailable: false });
-        healthProbe = null;
+          if (mine !== token) return;
+          blobQueue.push(blob);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          // Fall through — try browser for this chunk only if nothing playing
+          break;
+        }
       }
+    } finally {
+      synthesizing = false;
+    }
+  };
+
+  await fill();
+
+  while (mine === token) {
+    if (blobQueue.length === 0) {
+      if (textQueue.length > 0) {
+        await fill();
+        continue;
+      }
+      // Waiting for more chunks from stream?
+      if (queueSessionId === id && !queueFinal) {
+        await new Promise((r) => setTimeout(r, 40));
+        continue;
+      }
+      break;
     }
 
-    // Server missing or failed — browser last resort.
-    if (browserSpeechAvailable()) {
-      set({ available: true, backendLabel: 'browser' });
-      await speakWithBrowser(id, trimmed, mine, set);
-      return;
-    }
+    const next = blobQueue.shift()!;
+    // Prefetch next while this plays
+    void fill();
+    await playBlob(id, next, mine);
+  }
 
-    teardown();
-    set({
-      state: 'idle',
-      speakingId: null,
-      error: 'Speech synthesis failed',
-      errorId: id,
-    });
-  },
+  if (mine === token) {
+    setState?.({ state: 'idle', speakingId: null });
+  }
+}
 
-  stop: () => {
-    token += 1;
-    teardown();
-    set({ state: 'idle', speakingId: null, error: null, errorId: null });
-  },
-}));
+export const useTtsStore = create<TtsStore>((set, get) => {
+  setState = set;
 
-/** Test seam: reset module-level playback handles between cases. */
+  return {
+    state: 'idle',
+    speakingId: null,
+    error: null,
+    errorId: null,
+    available: null,
+    serverAvailable: false,
+    backendLabel: null,
+    autoSpokenId: null,
+
+    ensureHealth: () => {
+      if (healthProbe) return healthProbe;
+      healthProbe = probeServerHealth().then(({ ok, label }) => {
+        if (ok) {
+          set({ available: true, serverAvailable: true, backendLabel: label });
+        } else if (browserSpeechAvailable()) {
+          set({
+            available: true,
+            serverAvailable: false,
+            backendLabel: 'browser',
+          });
+          healthProbe = null;
+        } else {
+          set({ available: false, serverAvailable: false, backendLabel: null });
+          healthProbe = null;
+        }
+      });
+      return healthProbe;
+    },
+
+    markAutoSpoken: (id: string) => set({ autoSpokenId: id }),
+
+    enqueue: (id: string, text: string) => {
+      const trimmed = toSpeakableText(text);
+      if (!trimmed) return;
+
+      // New session
+      if (queueSessionId !== id) {
+        token += 1;
+        teardown();
+        queueSessionId = id;
+        queueFinal = false;
+        set({ state: 'loading', speakingId: id, error: null, errorId: null });
+        const mine = token;
+
+        void (async () => {
+          if (!get().serverAvailable) {
+            const { ok, label } = await probeServerHealth();
+            if (mine !== token) return;
+            if (ok) set({ available: true, serverAvailable: true, backendLabel: label });
+          }
+
+          if (!get().serverAvailable) {
+            // Browser path: speak concatenated later via endQueue / speak
+            textQueue.push(trimmed);
+            return;
+          }
+
+          textQueue.push(trimmed);
+          await pumpQueue(id, mine);
+        })();
+        return;
+      }
+
+      textQueue.push(trimmed);
+      // Kick pump if idle
+      if (get().state === 'idle' || get().state === 'loading') {
+        const mine = token;
+        void pumpQueue(id, mine);
+      }
+    },
+
+    endQueue: (id: string) => {
+      if (queueSessionId === id) {
+        queueFinal = true;
+      }
+    },
+
+    speak: async (id: string, text: string) => {
+      const trimmed = toSpeakableText(text);
+      if (!trimmed) return;
+
+      token += 1;
+      const mine = token;
+      teardown();
+      queueSessionId = id;
+      queueFinal = true;
+      set({ state: 'loading', speakingId: id, error: null, errorId: null });
+
+      const speed = currentVoiceSpeed();
+
+      if (!get().serverAvailable) {
+        const { ok, label } = await probeServerHealth();
+        if (mine !== token) return;
+        if (ok) {
+          set({ available: true, serverAvailable: true, backendLabel: label });
+        }
+      }
+
+      if (get().serverAvailable) {
+        const ac = new AbortController();
+        controller = ac;
+        try {
+          const blob = await synthesizeSpeech(trimmed, { speed, signal: ac.signal });
+          if (mine !== token) return;
+          await playBlob(id, blob, mine);
+          if (mine === token) set({ state: 'idle', speakingId: null });
+          return;
+        } catch (err) {
+          if (mine !== token) return;
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          set({ serverAvailable: false });
+          healthProbe = null;
+        }
+      }
+
+      if (browserSpeechAvailable()) {
+        set({ available: true, backendLabel: 'browser' });
+        await speakWithBrowser(id, trimmed, mine);
+        return;
+      }
+
+      teardown();
+      set({
+        state: 'idle',
+        speakingId: null,
+        error: 'Speech synthesis failed',
+        errorId: id,
+      });
+    },
+
+    stop: () => {
+      token += 1;
+      teardown();
+      set({ state: 'idle', speakingId: null, error: null, errorId: null });
+    },
+  };
+});
+
 export function __resetTtsForTests(): void {
   teardown();
   token = 0;

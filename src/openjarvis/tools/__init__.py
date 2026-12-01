@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from openjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
 
-# Import built-in tools to trigger @ToolRegistry.register() decorators.
-# Each is wrapped in try/except so the package loads even before the
-# individual tool modules are created.
 try:
     import openjarvis.tools.calculator  # noqa: F401
 except ImportError:
@@ -124,6 +121,11 @@ except ImportError:
 
 try:
     import openjarvis.tools.coding_tools  # noqa: F401
+except ImportError:
+    pass
+
+try:
+    import openjarvis.tools.connector_tools  # noqa: F401
 except ImportError:
     pass
 

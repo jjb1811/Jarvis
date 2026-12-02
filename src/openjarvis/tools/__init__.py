@@ -130,6 +130,11 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.tools.live_inbox  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.tools.db_query  # noqa: F401
 except ImportError:
     pass

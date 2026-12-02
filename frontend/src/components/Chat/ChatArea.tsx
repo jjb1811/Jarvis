@@ -7,7 +7,6 @@ import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import {
   stripThinkTags,
-  extractFirstSpeakableSentence,
   toSpeakableText,
 } from '../../lib/message-text';
 import { PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
@@ -20,7 +19,17 @@ function getGreeting(): string {
   return 'Good evening';
 }
 
-/** Pull complete sentences from growing text; returns spoken remainder tracker. */
+/** Phases that are safe / useful to speak aloud (skip raw tool names & timers). */
+function isSpeakablePhase(phase: string): boolean {
+  const p = phase.trim();
+  if (!p || p.length > 120) return false;
+  // Skip technical tool dump / elapsed timers
+  if (/\(\d+s\)\s*$/.test(p)) return false;
+  if (/^calling\s+/i.test(p)) return false;
+  if (/^still working on:/i.test(p) && /[_/\\]/.test(p)) return false;
+  return true;
+}
+
 function drainSentences(
   fullSpeakable: string,
   alreadySpokenChars: number,
@@ -30,7 +39,6 @@ function drainSentences(
 
   const chunks: string[] = [];
   let offset = 0;
-  // Prefer terminal punctuation; require a bit of length so we don't chirp
   const re = /[^.!?]*[.!?]+(?:\s+|$)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(rest)) !== null) {
@@ -62,17 +70,48 @@ export function ChatArea() {
   const voiceOutputEnabled = useAppStore((s) => s.settings.voiceOutputEnabled);
   const voiceAutoplay = useAppStore((s) => s.settings.voiceAutoplay);
 
-  // Progressive TTS: how much of the speakable text has been enqueued
   const spokenOffsetRef = useRef(0);
   const streamMsgIdRef = useRef<string | null>(null);
+  const lastSpokenPhaseRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!voiceOutputEnabled) return;
     useTtsStore.getState().ensureHealth();
   }, [voiceOutputEnabled]);
 
-  // While streaming: enqueue complete sentences as soon as they appear so
-  // synthesis starts before the model finishes (cuts the post-answer gap).
+  // Speak "Working on it" / openers when the status phase appears
+  useEffect(() => {
+    if (!voiceOutputEnabled || !voiceAutoplay) return;
+    if (!isCurrentChatStreaming) return;
+    const phase = (streamState.phase || '').trim();
+    if (!phase || !isSpeakablePhase(phase)) return;
+    if (lastSpokenPhaseRef.current === phase) return;
+
+    // Prefer speaking the initial opener; allow one follow-up "still working" line
+    const isOpener = !/^still working/i.test(phase) && !/^searching:/i.test(phase);
+    const isFollowUp =
+      /^(still working|searching:|thinking|putting the answer)/i.test(phase);
+    if (!isOpener && !isFollowUp) return;
+
+    lastSpokenPhaseRef.current = phase;
+
+    void useTtsStore.getState().ensureHealth().then(() => {
+      const tts = useTtsStore.getState();
+      const app = useAppStore.getState();
+      if (!app.settings.voiceOutputEnabled || !app.settings.voiceAutoplay) return;
+      if (tts.available !== true) return;
+      // Don't clobber answer speech if answer tokens already flowing
+      if (app.streamState.content && app.streamState.content.trim().length > 40) return;
+      void tts.speak(`phase:${phase.slice(0, 40)}`, phase);
+    });
+  }, [
+    isCurrentChatStreaming,
+    streamState.phase,
+    voiceOutputEnabled,
+    voiceAutoplay,
+  ]);
+
+  // Progressive TTS for the answer body
   useEffect(() => {
     if (!voiceOutputEnabled || !voiceAutoplay) return;
     if (!isCurrentChatStreaming) return;
@@ -143,12 +182,10 @@ export function ChatArea() {
       const remaining = speakable.slice(spokenOffsetRef.current).trim();
 
       if (remaining) {
-        // If we already streamed some sentences, queue the tail; else one-shot speak
         if (spokenOffsetRef.current > 0) {
           currentTts.enqueue(completedMessageId, remaining);
           currentTts.endQueue(completedMessageId);
         } else {
-          // Prefer a single continuous synthesis when nothing was pre-queued
           void currentTts.speak(completedMessageId, speakable);
         }
       } else {
@@ -157,6 +194,7 @@ export function ChatArea() {
 
       spokenOffsetRef.current = 0;
       streamMsgIdRef.current = null;
+      lastSpokenPhaseRef.current = null;
     });
   }, [activeId, messages, streamState.isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
 
@@ -176,6 +214,7 @@ export function ChatArea() {
       shouldAutoScroll.current = true;
       spokenOffsetRef.current = 0;
       streamMsgIdRef.current = null;
+      lastSpokenPhaseRef.current = null;
     }
     wasStreaming.current = isCurrentChatStreaming;
     if (shouldAutoScroll.current && listRef.current) {

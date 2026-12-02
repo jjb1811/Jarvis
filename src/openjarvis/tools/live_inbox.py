@@ -1,4 +1,4 @@
-"""Live inbox helpers — fetch recent Gmail without requiring a full knowledge sync."""
+"""Live inbox helpers — fetch recent Gmail without a full knowledge sync."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 @ToolRegistry.register("gmail_recent")
 class GmailRecentTool(BaseTool):
-    """Fetch recent Gmail messages via the live API (no knowledge.db required)."""
+    """Fetch a few recent Gmail messages via the live API (no knowledge.db)."""
 
     tool_id = "gmail_recent"
 
@@ -23,16 +23,17 @@ class GmailRecentTool(BaseTool):
         return ToolSpec(
             name="gmail_recent",
             description=(
-                "Get the user's most recent Gmail messages (live from Gmail API). "
-                "Use this for 'latest email', 'recent mail', inbox questions. "
-                "Does not require knowledge_search or a prior sync."
+                "Get the user's most recent Gmail messages LIVE from the Gmail API "
+                "(limited count). ALWAYS prefer this for latest/recent email, inbox, "
+                "or 'what's in my mail'. Never use connector_sync for this. "
+                "Does not require knowledge indexing."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "max_results": {
                         "type": "integer",
-                        "description": "How many messages to fetch (1–15, default 5).",
+                        "description": "How many messages to fetch (1–8, default 5).",
                     },
                     "query": {
                         "type": "string",
@@ -46,6 +47,8 @@ class GmailRecentTool(BaseTool):
             },
             category="knowledge",
             required_capabilities=["network:fetch"],
+            # Hard cap so a hung OAuth/network call does not freeze the UI forever
+            timeout_seconds=45.0,
         )
 
     def execute(self, **params: Any) -> ToolResult:
@@ -69,7 +72,7 @@ class GmailRecentTool(BaseTool):
             max_results = int(max_results)
         except (TypeError, ValueError):
             max_results = 5
-        max_results = max(1, min(15, max_results))
+        max_results = max(1, min(8, max_results))
         query = (params.get("query") or "").strip()
 
         from openjarvis.core.registry import ConnectorRegistry
@@ -97,7 +100,6 @@ class GmailRecentTool(BaseTool):
                 success=False,
             )
 
-        # Prefer dedicated helper if the connector exposes one
         if hasattr(conn, "fetch_recent"):
             docs = list(conn.fetch_recent(max_results=max_results, query=query))
         else:
@@ -109,7 +111,8 @@ class GmailRecentTool(BaseTool):
                 content=(
                     "No messages returned. "
                     + (f"Query={query!r}. " if query else "")
-                    + "Mailbox may be empty, or the OAuth token lacks gmail.readonly."
+                    + "Mailbox may be empty, or the OAuth token lacks gmail.readonly. "
+                    "Try reconnecting Gmail under Data Sources."
                 ),
                 success=True,
             )
@@ -120,8 +123,8 @@ class GmailRecentTool(BaseTool):
             author = getattr(doc, "author", "") or ""
             ts = getattr(doc, "timestamp", None)
             body = (getattr(doc, "content", "") or "").strip()
-            if len(body) > 800:
-                body = body[:800] + "…"
+            if len(body) > 600:
+                body = body[:600] + "…"
             when = str(ts) if ts is not None else ""
             lines.append(f"{i}. {title}")
             if author:
@@ -140,19 +143,18 @@ class GmailRecentTool(BaseTool):
         )
 
     def _sync_limited(self, conn: Any, *, max_results: int, query: str) -> list:
-        """Pull at most max_results documents from connector.sync()."""
-        out = []
+        """Pull at most max_results documents — never the whole mailbox."""
+        out: list = []
         kwargs: dict[str, Any] = {}
-        if query:
-            # GmailConnector.sync accepts query_extra
-            kwargs["query_extra"] = query
+        # Prefer recent primary inbox-ish mail when no query given
+        extra = query if query else "newer_than:30d"
+        kwargs["query_extra"] = extra
         try:
             for doc in conn.sync(**kwargs):
                 out.append(doc)
                 if len(out) >= max_results:
                     break
         except TypeError:
-            # Older signature without query_extra
             for doc in conn.sync():
                 out.append(doc)
                 if len(out) >= max_results:

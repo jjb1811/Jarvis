@@ -1,38 +1,38 @@
 /** Instant acknowledgments shown while the model is still thinking. */
 
 const GENERAL = [
-  "Sure — I'll look into that.",
-  "On it.",
-  "Right away.",
-  "Understood. Working on that now.",
-  "Got it — one moment.",
-  "Certainly.",
-  "Leave that with me.",
+  "No problem, sir — I'll look into that now.",
+  "Certainly, sir. Give me a moment to work that out.",
+  "Understood. I'll get onto that for you right away.",
+  "Of course. Let me look into that now.",
+  "Right away, sir. I'll take care of that.",
+  "Sure thing — working on that for you now.",
+  "Leave that with me, sir. One moment.",
 ];
 
 const SEARCH = [
-  "I'll dig into that for you.",
-  "Searching for the best answer.",
-  "Let me check the sources.",
-  "Pulling that together now.",
+  "No problem, sir — I'll dig into that for you now.",
+  "Certainly. Searching for the best answer for you.",
+  "Of course. Let me check the sources and get back to you.",
+  "I'll pull that together for you now, sir.",
 ];
 
 const CODE = [
-  "I'll work through the code.",
-  "Analyzing that for you.",
-  "Stepping through it now.",
+  "No problem, sir — I'll work through the code now.",
+  "Certainly. Analyzing that for you.",
+  "Understood. Stepping through it carefully now.",
 ];
 
 const EXPLAIN = [
-  "Happy to explain.",
-  "I'll break that down.",
-  "Let me walk you through it.",
+  "Of course, sir — happy to explain that.",
+  "Certainly. I'll break that down for you now.",
+  "No problem. Let me walk you through it.",
 ];
 
 const ACTION = [
-  "I'll take care of that.",
-  "Handling that now.",
-  "Working on it.",
+  "No problem, sir — I'll take care of that now.",
+  "Certainly. Handling that for you right away.",
+  "Understood. Working on it now, sir.",
 ];
 
 function pick(options: string[]): string {
@@ -45,9 +45,9 @@ export function pickReplyOpener(userMessage: string, deepResearch = false): stri
 
   if (deepResearch) {
     return pick([
-      "Running a deeper search for you.",
-      "I'll research that thoroughly.",
-      "Gathering sources — one moment.",
+      "No problem, sir — running a deeper search for you now.",
+      "Certainly. I'll research that thoroughly for you.",
+      "Understood. Gathering sources — one moment, sir.",
     ]);
   }
 

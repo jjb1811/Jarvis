@@ -22,11 +22,15 @@ function getGreeting(): string {
 /** Phases that are safe / useful to speak aloud (skip raw tool names & timers). */
 function isSpeakablePhase(phase: string): boolean {
   const p = phase.trim();
-  if (!p || p.length > 120) return false;
+  if (!p || p.length > 160) return false;
   // Skip technical tool dump / elapsed timers
   if (/\(\d+s\)\s*$/.test(p)) return false;
   if (/^calling\s+/i.test(p)) return false;
   if (/^still working on:/i.test(p) && /[_/\\]/.test(p)) return false;
+  // Intermediate status lines — shown on screen, not spoken (avoids double openers)
+  if (/^thinking it through/i.test(p)) return false;
+  if (/^putting the answer/i.test(p)) return false;
+  if (/^searching:/i.test(p)) return false;
   return true;
 }
 
@@ -73,13 +77,15 @@ export function ChatArea() {
   const spokenOffsetRef = useRef(0);
   const streamMsgIdRef = useRef<string | null>(null);
   const lastSpokenPhaseRef = useRef<string | null>(null);
+  /** Only one spoken opener (or one long-running follow-up) per request. */
+  const spokePhaseThisStreamRef = useRef(false);
 
   useEffect(() => {
     if (!voiceOutputEnabled) return;
     useTtsStore.getState().ensureHealth();
   }, [voiceOutputEnabled]);
 
-  // Speak "Working on it" / openers when the status phase appears
+  // Speak a single opener when streaming starts; avoid repeating similar phases
   useEffect(() => {
     if (!voiceOutputEnabled || !voiceAutoplay) return;
     if (!isCurrentChatStreaming) return;
@@ -87,23 +93,39 @@ export function ChatArea() {
     if (!phase || !isSpeakablePhase(phase)) return;
     if (lastSpokenPhaseRef.current === phase) return;
 
-    // Prefer speaking the initial opener; allow one follow-up "still working" line
-    const isOpener = !/^still working/i.test(phase) && !/^searching:/i.test(phase);
-    const isFollowUp =
-      /^(still working|searching:|thinking|putting the answer)/i.test(phase);
-    if (!isOpener && !isFollowUp) return;
+    const isStillWorking = /^still working/i.test(phase);
 
-    lastSpokenPhaseRef.current = phase;
+    // First phase this stream → speak once
+    if (!spokePhaseThisStreamRef.current) {
+      spokePhaseThisStreamRef.current = true;
+      lastSpokenPhaseRef.current = phase;
 
-    void useTtsStore.getState().ensureHealth().then(() => {
-      const tts = useTtsStore.getState();
-      const app = useAppStore.getState();
-      if (!app.settings.voiceOutputEnabled || !app.settings.voiceAutoplay) return;
-      if (tts.available !== true) return;
-      // Don't clobber answer speech if answer tokens already flowing
-      if (app.streamState.content && app.streamState.content.trim().length > 40) return;
-      void tts.speak(`phase:${phase.slice(0, 40)}`, phase);
-    });
+      void useTtsStore.getState().ensureHealth().then(() => {
+        const tts = useTtsStore.getState();
+        const app = useAppStore.getState();
+        if (!app.settings.voiceOutputEnabled || !app.settings.voiceAutoplay) return;
+        if (tts.available !== true) return;
+        // Don't clobber answer speech if answer tokens already flowing
+        if (app.streamState.content && app.streamState.content.trim().length > 40) return;
+        void tts.speak(`phase:${phase.slice(0, 48)}`, phase);
+      });
+      return;
+    }
+
+    // Optional single follow-up only for long tool runs (still working…)
+    if (isStillWorking && lastSpokenPhaseRef.current !== phase) {
+      // Don't re-speak if we're already on a similar still-working line
+      if (/^still working/i.test(lastSpokenPhaseRef.current || '')) return;
+      lastSpokenPhaseRef.current = phase;
+      void useTtsStore.getState().ensureHealth().then(() => {
+        const tts = useTtsStore.getState();
+        const app = useAppStore.getState();
+        if (!app.settings.voiceOutputEnabled || !app.settings.voiceAutoplay) return;
+        if (tts.available !== true) return;
+        if (app.streamState.content && app.streamState.content.trim().length > 40) return;
+        void tts.speak(`phase:${phase.slice(0, 48)}`, phase);
+      });
+    }
   }, [
     isCurrentChatStreaming,
     streamState.phase,
@@ -195,6 +217,7 @@ export function ChatArea() {
       spokenOffsetRef.current = 0;
       streamMsgIdRef.current = null;
       lastSpokenPhaseRef.current = null;
+      spokePhaseThisStreamRef.current = false;
     });
   }, [activeId, messages, streamState.isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
 
@@ -215,6 +238,7 @@ export function ChatArea() {
       spokenOffsetRef.current = 0;
       streamMsgIdRef.current = null;
       lastSpokenPhaseRef.current = null;
+      spokePhaseThisStreamRef.current = false;
     }
     wasStreaming.current = isCurrentChatStreaming;
     if (shouldAutoScroll.current && listRef.current) {

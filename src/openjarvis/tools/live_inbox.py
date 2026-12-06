@@ -90,7 +90,6 @@ class GmailRecentTool(BaseTool):
         max_results = max(1, min(8, max_results))
         query = (params.get("query") or "").strip()
 
-        # Prefer OAuth Gmail, then Gmail IMAP (app password)
         oauth = _try_connector("gmail")
         imap = _try_connector("gmail_imap")
 
@@ -146,7 +145,7 @@ class GmailRecentTool(BaseTool):
             author = getattr(doc, "author", "") or ""
             ts = getattr(doc, "timestamp", None)
             body = (getattr(doc, "content", "") or "").strip()
-            if len(body) > 600):
+            if len(body) > 600:
                 body = body[:600] + "…"
             when = str(ts) if ts is not None else ""
             lines.append(f"{i}. {title}")
@@ -166,7 +165,6 @@ class GmailRecentTool(BaseTool):
         )
 
     def _sync_limited(self, conn: Any, *, max_results: int, query: str) -> list:
-        """Pull at most max_results documents from OAuth Gmail."""
         out: list = []
         kwargs: dict[str, Any] = {}
         extra = query if query else "newer_than:30d"
@@ -184,10 +182,8 @@ class GmailRecentTool(BaseTool):
         return out
 
     def _sync_limited_imap(self, conn: Any, *, max_results: int) -> list:
-        """Pull at most max_results from IMAP (newest first if connector supports it)."""
         out: list = []
         try:
-            # Prefer bounded constructor if connector supports max_messages
             try:
                 from openjarvis.core.registry import ConnectorRegistry
 

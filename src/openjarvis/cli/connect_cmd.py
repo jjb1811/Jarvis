@@ -22,7 +22,6 @@ def _list_sources(registry: object) -> None:
     table.add_column("Status", style="green")
 
     for key, connector_cls in items:
-        # Try to instantiate with no args to check status (best-effort)
         try:
             instance = connector_cls()
             connected = instance.is_connected()
@@ -54,8 +53,48 @@ def _disconnect_source(registry: object, source: str) -> None:
         console.print(f"[red]Failed to disconnect {source}: {exc}[/red]")
 
 
+def _connect_imap_app_password(connector_cls: type, source: str) -> None:
+    """Email + app-password flow for Gmail IMAP and similar connectors."""
+    console = Console()
+    instance = connector_cls()
+    if instance.is_connected():
+        console.print(f"[green]{source} is already connected.[/green]")
+        return
+
+    console.print(
+        "[cyan]Gmail IMAP uses an App Password (not your normal Google password).[/cyan]"
+    )
+    console.print(
+        "[dim]Create one at https://myaccount.google.com/apppasswords "
+        "(2-Step Verification must be on).[/dim]"
+    )
+    email_address = click.prompt("Gmail address")
+    app_password = click.prompt(
+        "App password",
+        hide_input=True,
+    )
+    # App passwords are often shown as xxxx xxxx xxxx xxxx — strip spaces
+    app_password = "".join(app_password.split())
+
+    try:
+        instance.connect_with_credentials(email_address, app_password)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]IMAP login failed: {exc}[/red]")
+        console.print(
+            "[yellow]Check: 2FA on, app password (16 chars), IMAP enabled in Gmail settings.[/yellow]"
+        )
+        return
+
+    if instance.is_connected():
+        console.print(f"[green]{source} connected successfully.[/green]")
+    else:
+        console.print(
+            f"[red]{source} credentials saved but is_connected() is still false.[/red]"
+        )
+
+
 def _connect_source(registry: object, source: str, path: str = "") -> None:
-    """Route connector setup by auth_type."""
+    """Route connector setup by capability / auth_type."""
     console = Console()
 
     if not registry.contains(source):  # type: ignore[attr-defined]
@@ -70,8 +109,18 @@ def _connect_source(registry: object, source: str, path: str = "") -> None:
     connector_cls = registry.get(source)  # type: ignore[attr-defined]
     auth_type = getattr(connector_cls, "auth_type", "")
 
+    # IMAP / app-password connectors (gmail_imap, etc.) expose this method
+    if hasattr(connector_cls, "connect_with_credentials") or source in {
+        "gmail_imap",
+        "imap",
+    }:
+        # Prefer real method on class or instance
+        probe = connector_cls()
+        if hasattr(probe, "connect_with_credentials"):
+            _connect_imap_app_password(connector_cls, source)
+            return
+
     if auth_type == "filesystem":
-        # Filesystem connectors (e.g. Obsidian) need a path
         if not path:
             console.print(
                 f"[red]{source} requires a --path argument (e.g. --path ~/vault).[/red]"
@@ -95,7 +144,6 @@ def _connect_source(registry: object, source: str, path: str = "") -> None:
             )
 
     elif auth_type == "oauth":
-        # OAuth connectors — auto-open browser + catch callback
         from openjarvis.connectors.oauth import (
             get_client_credentials,
             get_provider_for_connector,
@@ -111,7 +159,11 @@ def _connect_source(registry: object, source: str, path: str = "") -> None:
 
             provider = get_provider_for_connector(source)
             if provider is None:
-                console.print(f"[red]No OAuth provider configured for {source}.[/red]")
+                console.print(
+                    f"[red]No OAuth provider configured for {source}.[/red]\n"
+                    "[yellow]If this is Gmail with an app password, use:[/yellow]\n"
+                    "  uv run jarvis connect gmail_imap"
+                )
                 return
 
             creds = get_client_credentials(provider)
@@ -134,7 +186,6 @@ def _connect_source(registry: object, source: str, path: str = "") -> None:
             console.print(f"[red]OAuth flow failed for {source}: {exc}[/red]")
 
     elif auth_type == "token":
-        # Token-based connectors (e.g. Oura) — prompt for personal access token
         import json
         from pathlib import Path
 
@@ -158,7 +209,6 @@ def _connect_source(registry: object, source: str, path: str = "") -> None:
             console.print(f"[red]Token setup failed for {source}: {exc}[/red]")
 
     else:
-        # Generic / bridge connectors
         try:
             instance = connector_cls()
             connected = instance.is_connected()
@@ -203,7 +253,6 @@ def connect(
     path: str,
 ) -> None:
     """Manage data source connections (Gmail, Obsidian, etc.)."""
-    # Lazy imports to avoid top-level side effects
     import openjarvis.connectors  # noqa: F401 — registers all connectors
     from openjarvis.core.registry import ConnectorRegistry
 
@@ -223,5 +272,4 @@ def connect(
         _connect_source(ConnectorRegistry, source, path=path)
         return
 
-    # No arguments — show help
     click.echo(ctx.get_help())
